@@ -58,6 +58,15 @@ class MeasurementTests(unittest.TestCase):
                 self.assertEqual(control_phase(index + 1, ending), phase)
                 self.assertEqual(ref.observe(index, 0, None)[0], phase)
 
+    def test_tracking_keeps_the_old_candidate_when_the_expected_position_changes(self):
+        from inspect_wsm import ANCHOR, observe
+        old, new = [10, 10, 30, 30], [65, 10, 80, 30]
+        _, tracked = observe([old], old, None, ANCHOR)
+        loop, _ = observe([old, new], new, tracked, ANCHOR + 3)
+        self.assertEqual((loop["track_box"], loop["best_box"], loop["two_boxes"]), (old, new, True))
+        held, _ = observe([old, new], old, tracked, ANCHOR + 3)
+        self.assertEqual((held["track_best_iou"], held["two_boxes"]), (1.0, False))
+
     def test_short_movie_with_hour_label_is_invalid(self):
         generate(self.folder, 4, "none")
         path = self.folder / "run.json"

@@ -6,7 +6,7 @@
 
 | 試験 | 結果 |
 |---|---|
-| AWS SageMaker・実モデル 12 秒（2026-11-30） | オハイオの `ml.g7e.4xlarge` で広角・望遠を同時生成。30 fps の 360 フレームを全数復号し、時刻の欠落は 0 件。広角の 10 ～ 12 秒に先行車の位置ずれを検出 |
+| AWS SageMaker・実モデル 12 秒（2026-11-30） | オハイオの `ml.g7e.4xlarge` で広角・望遠を同時生成。30 fps の 360 フレームを全数復号し、時刻の欠落は 0 件。広角の 10 ～ 12 秒に位置ずれ。追加の車両追跡は望遠でも境界前後の照合先の切り替わりを検出 |
 | CPU 合成走行・60 分 | 30 fps、108,000 フレームを全数復号。時刻の欠落は 0 件。2 視点で毎秒先行車を照合し、要確認区間は 0 件 |
 | 故障を入れた対照実験・24 秒 | 望遠の先行車だけを右に 42 ピクセル移動。12 秒から 16 秒に要確認区間を検出。配布用 ZIP の `examples/fault/report.html` で確認可能 |
 | NVIDIA 公開入力での検出器の校正 | 同期した実写と WSM を 10 時刻 × 2 視点で照合。20 観測すべてで基準の IoU 0.25 を上回った。[校正結果](examples/reference-calibration.json) |
@@ -67,6 +67,29 @@ EC2 とは別の SageMaker training job usage クォータを使用します。�
 
 `ml.g7e.12xlarge` を明示的に候補に加えると 2 GPU 搭載機も対象になります。このワーカーは先頭の GPU 1 枚で推論します。`ml.g6e.4xlarge` は L40S の小容量構成を試すための選択肢で、NVIDIA が公表する 80 GB 以上の VRAM 要件を下回ります。`run.json` に実際の GPU 名・総メモリ・テンソル割り当てのピークを保存します。起動処理で失敗した場合は `training.log` に SageMaker のコンテナログを回収します。[NVIDIA の動作要件](https://github.com/NVIDIA/flashdreams/tree/018a4ee9e792d45b1b6336ebdc4fc451090640df/integrations_v2/cosmos3_nano_sim_auto)
 
+### 10 秒境界で車両が増えて見える現象を再現する
+
+WSM は NVIDIA の `nvidia/Cosmos3-Nano-Transfer-Auto` が配布する `daytime_scene/wsm` の前方広角 120°・望遠 30°の MP4 です。どちらも 1280 × 720、30 fps、300 枚で、左右を合わせて 10 秒分の同期した入力です。Sim-Auto の生成重み、両カメラの冒頭実写各 1 枚、同梱の視点別キャプションを使いました。以降の実写は照合に使います。[入力サンプルの固定版](https://huggingface.co/nvidia/Cosmos3-Nano-Transfer-Auto/tree/29c7f8ca0ee0c22b94dfadaae56f3ea8ee46d409/assets/sample_data/daytime_scene) ／ [ファイル別の SHA-256](assets.py)
+
+元試験の `loop` は出力 298 番（9.933 秒）から 299 番（9.967 秒）に移るところで、入力が 299 番から 0 番に戻ります。先行車の WSM 後面中心は 1 フレームで広角 13.0 px、望遠 55.5 px 移動しました。10 秒の素材内の通常の最大はそれぞれ 1.8 px と 4.6 px です。11 秒の望遠では、境界前から追える車両像と、巻き戻した WSM の位置で照合された車両像が別々に検出されました。毎秒最良の枠だけを見る元の評価は、この入れ替わりを検出しません。
+
+対照試験の `hold` は初期画像・シード・文章・モデル・GPU をそろえ、入力の末尾だけを固定します。WSM の参照式は出力フレームを 0 始まりの `i` として、元試験が `(i+1) % 300`、対照が `min(i+1, 299)` です。以下は各 15 分の実行期限での再現例です。AWS CLI のプロファイル名を手元の設定に合わせてください。
+
+9.967 秒以降の望遠の 22 観測では、境界前から追跡した枠と、その時刻の先行車 WSM に最も重なる枠が、元試験で 22 回すべて分離し、末尾固定では 22 回すべて一致しました。11 秒の広角の先行車 IoU は元試験で 0.000、対照で 0.835 でした。末尾固定は位置の飛びを除く対照で、この先の自然な走行や個体 ID の正解は含まれていません。
+
+```powershell
+$imageDigest = 'sha256:86fbaa7cef705829a5cb92de9abca974817ca8b274b3b3d978cc2778b458ee67'
+.\lab.cmd sagemaker --profile cosmos-lab --region us-east-2 --results results\loop run --seconds 12 --instance ml.g7e.4xlarge --wsm-end loop --image-digest $imageDigest --max-hours 0.25
+if ($LASTEXITCODE -notin 0,2) { throw "Loop job failed" }
+$loop = (Get-ChildItem -Directory results\loop | Sort-Object Name -Descending | Select-Object -First 1).FullName
+.\lab.cmd sagemaker --profile cosmos-lab --region us-east-2 --results results\hold run --seconds 12 --instance ml.g7e.4xlarge --wsm-end hold --image-digest $imageDigest --max-hours 0.25
+if ($LASTEXITCODE -notin 0,2) { throw "Hold job failed" }
+$hold = (Get-ChildItem -Directory results\hold | Sort-Object Name -Descending | Select-Object -First 1).FullName
+.\lab.cmd inspect-wsm --loop $loop --hold $hold --out results\wsm-comparison
+```
+
+結果は `results/wsm-comparison/index.html`。望遠と広角を切り替え、元試験・対照・入力 WSM・同位相の参照実写をコマ送りで確認できます。記録済みの 2 ジョブがあれば最後のコマンドだけで再解析できます。Linux・macOS では `uv run --python 3.12 inspect_wsm.py --loop <元試験フォルダー> --hold <対照フォルダー> --out <出力先>` を使います。解析用の配布 ZIP では `runs/loop` と `runs/hold` に必要な実行記録を収録しています。
+
 ### EC2 ジョブの時間と片付け
 
 - 実モデルは `g7e.2xlarge` 1 台（8 vCPU、RTX PRO 6000 Blackwell 96 GB）、CPU モックは `c7i.large` 1 台を使います。ジョブごとに新しい環境を作るため、ダウンロード・初期化時間も課金対象です。映像の 60 分と AWS での経過時間は別々に計測します。EBS、パブリック IPv4、S3、転送費は EC2 単価に加算されます。
@@ -106,3 +129,4 @@ EC2 とは別の SageMaker training job usage クォータを使用します。�
 | `gpu.py`、`assets.py` | モデル・入力・推論エンジンのリビジョンを固定。入力サンプルと検出器の SHA-256 を照合 |
 | `mock.py`、`evaluate.py`、`vision.py` | 合成走行、保存した MP4 の全数検証、WSM と出力画像の車両照合 |
 | `test_lab.py` | 短い動画、欠落したチャンク、途中の履歴リセット、位置ずれ・静止の回帰試験 |
+| `inspect_wsm.py`、`wsm-report.html.in` | 巻き戻しと末尾固定の対照解析、同期した比較映像、車両追跡、再現条件の HTML |

@@ -39,9 +39,12 @@ def hourly_rate(session, instance):
     return rates.pop()
 
 
-def training_image(session):
+def training_image(session, digest=None):
+    if digest and not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise ValueError("Expected a sha256 digest for the AWS pytorch-training image")
+    image_id = {"imageDigest": digest} if digest else {"imageTag": DLC_TAG}
     image = session.client("ecr").describe_images(registryId=DLC_ACCOUNT, repositoryName="pytorch-training",
-                                                imageIds=[{"imageTag": DLC_TAG}])["imageDetails"][0]
+                                                imageIds=[image_id])["imageDetails"][0]
     return f"{DLC_ACCOUNT}.dkr.ecr.{session.region_name}.amazonaws.com/pytorch-training@{image['imageDigest']}"
 
 
@@ -84,9 +87,11 @@ def start(session, config, rates, image):
         resources["InstanceType"] = next(iter(rates))
     else:
         resources["InstancePreferences"] = [{"InstanceType": instance} for instance in rates]
+    wsm_end = config.get("wsm_end", "loop")
     request = dict(backend="sagemaker", region=session.region_name, job=job, count=1,
-                   image=image, image_tag=DLC_TAG, bundle_sha256=checksum, hourly_usd_by_instance=rates,
-                   seconds=config["seconds"], max_minutes=config["max_minutes"], wsm_end=config["wsm_end"])
+                   image=image, image_tag=None if config.get("image_digest") else DLC_TAG,
+                   bundle_sha256=checksum, hourly_usd_by_instance=rates,
+                   seconds=config["seconds"], max_minutes=config["max_minutes"], wsm_end=wsm_end)
     s3.put_object(Bucket=bucket, Key=f"{run}/request.json", Body=json.dumps(request).encode())
     print(f"Submitting {job} in {session.region_name}", flush=True)
     sm.create_training_job(
@@ -99,7 +104,7 @@ def start(session, config, rates, image):
         OutputDataConfig={"S3OutputPath": f"s3://{bucket}/{run}/service-output"},
         StoppingCondition={"MaxRuntimeInSeconds": config["max_minutes"] * 60, "MaxPendingTimeInSeconds": 1800},
         Environment={"LAB_BUCKET": bucket, "LAB_RUN": job, "LAB_MODE": "cosmos", "LAB_SHA256": checksum,
-                     "LAB_SECONDS": str(config["seconds"]), "LAB_WSM_END": config["wsm_end"],
+                     "LAB_SECONDS": str(config["seconds"]), "LAB_WSM_END": wsm_end,
                      "AWS_DEFAULT_REGION": session.region_name})
     return job
 
@@ -176,6 +181,7 @@ def main():
         sub.add_argument("--seconds", type=int, default=12)
         sub.add_argument("--wsm-end", choices=("loop", "hold"), default="loop",
                          help="After the sample ends, rewind it or hold its last WSM frame")
+        sub.add_argument("--image-digest", help="Pin the AWS pytorch-training container to a previous run's sha256")
         sub.add_argument("--max-hours", type=float)
         sub.add_argument("--instance", choices=TYPES, default=TYPES[0])
         sub.add_argument("--fallback-instance", action="append", choices=TYPES, default=[],
@@ -187,9 +193,11 @@ def main():
         return wait(session, args.job, args.results)
     config = cloud.plan("cosmos", args.seconds, args.max_hours)
     config["wsm_end"] = args.wsm_end
+    config["image_digest"] = args.image_digest
     instances = dict.fromkeys([args.instance, *args.fallback_instance])
     rates = {instance: hourly_rate(session, instance) for instance in instances}
-    image = training_image(session)
+    image = training_image(session, args.image_digest)
+    print(f"Training image: {image}", flush=True)
     for instance, rate in rates.items():
         print(f"{args.region} {instance} USD {rate:.4f}/hour", flush=True)
     print(f"One instance for up to {config['max_minutes']} minute(s), up to "

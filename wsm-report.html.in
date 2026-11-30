@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Cosmos 3 Sim-Auto｜10秒境界の車両解析と再現条件</title>
+<style>
+:root{color-scheme:light;--ink:#172631;--sub:#435863;--line:#cbd7d8;--accent:#09635e}*{box-sizing:border-box}
+body{margin:0;background:#f6f8f7;color:var(--ink);font:16px/1.7 system-ui,"Yu Gothic UI",Meiryo,sans-serif}
+main{max-width:1040px;margin:0 auto;background:#fff;padding:clamp(18px,4.5vw,54px)}h1{font-size:clamp(26px,4.1vw,43px);line-height:1.3;margin:0 0 .5em}
+h2{font-size:clamp(22px,2.5vw,29px);margin:1.8em 0 .45em;line-height:1.4}h3{font-size:18px;margin:1.25em 0 .4em}
+p{margin:.55em 0 .9em}a{color:#075e75;text-underline-offset:.18em}b,strong{font-weight:700}.lead{border-left:4px solid var(--accent);padding:.65em 1em;background:#edf6f3}
+figure{margin:1em 0}video,img{display:block;width:100%;height:auto}video{background:#18202b}figcaption,small{color:var(--sub);font-size:14px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:14px}.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:.65em 0}
+button,select{font:inherit;color:var(--ink);background:white;border:1px solid #a6b6ba;border-radius:5px;padding:.3em .6em}button{cursor:pointer} :focus-visible{outline:3px solid #008c86}
+.scroll,pre{overflow:auto}table{border-collapse:collapse;width:100%;font-size:15px;margin:.5em 0 1em}th,td{padding:.46em .65em;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{background:#edf2f1}td{font-variant-numeric:tabular-nums}pre{background:#172631;color:#f1f7f7;padding:1em;font:13px/1.65 Consolas,monospace}
+code{font-family:Consolas,monospace;overflow-wrap:anywhere}details{margin:.8em 0}summary{font-weight:600;cursor:pointer}dt{font-weight:650;margin-top:.55em}dd{margin:0 0 .35em}
+.swatch{font-weight:700}.teal{color:#00777d}.amber{color:#8f4700}.pink{color:#a31963}.wrap{overflow-wrap:anywhere}
+@media(max-width:650px){.pair{grid-template-columns:1fr}th,td{padding:.38em .42em}table{font-size:14px}}
+@media print{body,main{background:white;padding:0}button,select,video{display:none}h2,h3,figure{break-inside:avoid}pre{white-space:pre-wrap;color:#172631;background:#f3f6f5}}
+</style>
+<main>
+<h1>10秒境界で車が増えて見えた理由</h1>
+<p>Cosmos3-Nano-Sim-Auto の広角120°と望遠30°を、入力WSM、同位相の参照実写、末尾を固定した対照試験と照合しました。</p>
+<p id="conclusion" class="lead"></p>
+<h2>望遠と広角で何が起きたか</h2>
+<p>元の評価は、毎秒、WSMに描かれた先行車に最も重なる車両の検出枠を1つ選びます。この選び方では、元の車両像が別の位置に残っても、新しい位置に別の像があれば高い値がつきます。今回の再解析では、境界前から引き継いだ検出枠も追いました。</p>
+<div class="bar"><label>視点 <select id="view"><option value="tele">望遠30°</option><option value="wide">広角120°</option></select></label>
+<button id="seam">境界の1フレーム前</button><button id="eleven">11秒</button><button id="back" aria-label="1フレーム戻る">−1コマ</button><button id="next" aria-label="1フレーム進む">＋1コマ</button>
+<label>再生速度 <select id="speed"><option>1</option><option>0.5</option><option>0.25</option></select> 倍</label><output id="clock"></output></div>
+<figure><video id="movie" src="tele-comparison.mp4" controls preload="metadata" playsinline></video>
+<figcaption>原映像の8～12秒を同じ道路領域で拡大。上段左は元試験のWSM、右は同じWSM時刻の公開実写です。9.967秒から上段の2つはサンプル先頭に戻ります。下段左は元試験、右は対照の生成映像です。対照の入力はWSM 299番に留まります。上段の実写は、この走行の10秒後を実際に撮影した映像ではありません。</figcaption></figure>
+<h3>11秒の望遠で照合した車両</h3>
+<div class="pair"><figure><img src="tele-loop-11s.jpg" alt="11秒の望遠、末尾で巻き戻した元試験"><figcaption>元試験・WSM巻き戻し</figcaption></figure><figure><img src="tele-hold-11s.jpg" alt="11秒の望遠、末尾を固定した対照"><figcaption>対照・WSM末尾固定</figcaption></figure></div>
+<p><span class="swatch teal">水色</span>はWSMの指定位置、<span class="swatch amber">橙</span>は9.4秒から画像上の重なりで追った車両候補、<span class="swatch pink">桃</span>はその時刻のWSMに最も重なる検出枠です。桃色はIoU 0.25以上のときに描きます。枠が一致した箇所では後から描いた桃色が上に見えます。</p>
+<p id="tracking"></p><p id="coverage"></p><div class="scroll"><table><thead><tr><th>原映像時刻</th><th>視点</th><th>入力末尾</th><th>先行車のIoU</th><th>車両検出数<br>生成／同位相実写</th><th>追跡枠と最良枠のIoU</th></tr></thead><tbody id="observations"></tbody></table></div>
+<details><summary>広角の11秒も拡大する</summary><div class="pair"><figure><img src="wide-loop-11s.jpg" alt="11秒の広角、元試験"><figcaption>元試験・巻き戻し</figcaption></figure><figure><img src="wide-hold-11s.jpg" alt="11秒の広角、対照"><figcaption>対照・末尾固定</figcaption></figure></div></details>
+<p>IoUは2つの矩形の共通面積を和集合の面積で割った値です。車両数は道路中央の固定領域でYOLOXが返した車・バス・トラックの検出数です。遮蔽、誤検出、画角、位置ずれがあるので、真の台数や「同じ車が複製された」ことまでは確定できません。</p>
+<h2>入力が切り替わった瞬間</h2>
+<p>元試験は初期実写を出力から1枚除くため、出力フレーム <code>i</code> が参照するWSMは <code>(i+1) % 300</code> です。出力298番（9.933秒）はWSM 299番、299番（9.967秒）はWSM 0番です。先行車の後面だけでなく、対向車の配置や道路の投影もここで切り替わります。モデルの初期化は冒頭の1回で、境界を含む出力288～303番も同じ生成履歴の1チャンクです。</p>
+<figure><img src="wsm-edge.jpg" alt="広角と望遠の入力WSM、299番から0番への変化"><figcaption>左が末尾299番、右が先頭0番。上段は広角、下段は望遠。左右の画像は1出力フレーム（1/30秒）しか離れていません。</figcaption></figure>
+<div class="scroll"><table><thead><tr><th>WSMの先行車</th><th>通常の移動量<br>中央値／最大</th><th>巻き戻しの移動量</th><th>枠の幅<br>末尾 → 先頭</th></tr></thead><tbody id="geometry"></tbody></table></div>
+<p>移動量は各視点を832 × 480にしたときの後面矩形の中心間距離です。通常値は同じ10秒内の隣り合う299組から算出しました。</p>
+<h3>切り分けに使った対照</h3>
+<p>モデル、GPU、シード、冒頭実写、文章、WSMの最初の300枚をそろえ、対照ではWSMの参照式だけを <code>min(i+1, 299)</code> に変更しました。どちらも生成履歴を継続しています。生成した2本のRGB画素差（0～255の平均絶対差）は以下のとおりです。動画の圧縮とチャンク内の時間処理により、RGB上の変化の先頭は入力の切替時刻と完全には一致しないことがあります。</p>
+<table><thead><tr><th>比較した出力フレーム</th><th>広角</th><th>望遠</th></tr></thead><tbody id="prefix"></tbody></table>
+<p>モデルは直前の生成履歴と入力WSMから次の映像を推定します。入力から要求される車の位置が大きく変わり、直前の外観や道路の流れも続いている状況が、今回の見え方を説明します。WSMは車両の立体枠や車線などを描いた画像です。この試験でRGBの生成器に個体IDの対応表は渡していません。末尾固定は位置の飛びを除くための対照で、自然な走行の続きは表しません。1シーン・シード1個の12秒試験であり、物理的に連続する1時間の走行は未検証です。<a id="card" href="https://huggingface.co/nvidia/Cosmos3-Nano-Sim-Auto/blob/bea7452062866fdd8eebe4c38f305d02baed3699/README.md">NVIDIAモデルカード</a></p>
+<h2>再現条件</h2>
+<dl><dt>入力の出所</dt><dd>NVIDIA <code>nvidia/Cosmos3-Nano-Transfer-Auto</code> の公開 <code>assets/sample_data/daytime_scene</code>。前方広角・望遠のWorld Scenario Map（WSM）MP4各1本、実写MP4各1本、視点別の説明文JSON各1本を使用。生成する重みは <code>nvidia/Cosmos3-Nano-Sim-Auto</code>。<a id="source">公式サンプルの固定版</a></dd>
+<dt>カメラと時系列</dt><dd>元素材は各1280 × 720、30 fps、300枚（10秒）。各カメラを832 × 480にリサイズし、左右に並べた1664 × 480のH.264映像を作成。各視点の実写0番のみを初期画像とし、それ以降の参照実写は解析に使用しました。各視点の <code>caption_structured.chunk_0_300.caption</code> は同じ文章を全期間に使用。LiDAR・自動運転ポリシーによるフィードバックなし。</dd>
+<dt>推論</dt><dd>Image-to-video、seed 0、BF16、4段のノイズ除去、decomposed attention、他視点の時間窓0.4秒、history_frames = 3（潜在フレーム）。同じ <code>ChunkRollout</code>、制御エンコーダー、デコーダーを維持。両試験とも12秒・360枚・23チャンク。<a href="https://github.com/NVIDIA/flashdreams/blob/018a4ee9e792d45b1b6336ebdc4fc451090640df/integrations_v2/cosmos3_nano_sim_auto/config.py">FlashDreamsの固定設定</a></dd>
+<dt>AWS</dt><dd id="hardware"></dd><dt>測定方法</dt><dd>元評価は1秒ごとに先行車を照合、しきい値IoU 0.25。今回の追加解析は8秒以降を10 Hzと境界付近の追加3フレームで採点。検出器はOpenCV YOLOX、スコア0.25以上、NMS 0.50。検出領域は広角 (290,252,260,184)、望遠 (180,210,500,260) の順に左、上、幅、高さ。9.4秒にWSMと照合した車を起点に直前の枠とのIoUが最大の候補へつなぎ、0.30未満で打ち切ります。参照実写にも同じ検出器と領域を適用しました。</dd></dl>
+<details><summary>素材のURL・SHA-256、モデル・実行環境の固定値、実際のプロンプト</summary><div id="pins" class="wrap"></div><div class="scroll"><table><thead><tr><th>素材</th><th>SHA-256</th></tr></thead><tbody id="files"></tbody></table></div><div id="captions"></div></details>
+<h3>保存データを再解析する（追加のGPU料金なし）</h3>
+<p>今回の解析ZIPを展開したフォルダーで実行します。同梱の2本の生成映像・生成履歴を使い、初回は固定版の公開素材と検出器を取得します。出力先の <code>index.html</code> で両視点を確認できます。</p>
+<pre>.\code\lab.cmd inspect-wsm --loop .\runs\loop --hold .\runs\hold --out .\reproduced</pre>
+<h3>AWSで映像生成から再実行する（PowerShell）</h3>
+<p>Python 3.11～3.13、Git、AWS CLIの認証済みプロファイルと、オハイオのSageMakerトレーニング用 <code>ml.g7e.4xlarge</code> のクォータを用意します。次の2ジョブは有料です。元試験は複数の候補からこの機種が選ばれました。再現手順では機種をそろえ、各15分の実行期限を指定しています。シードを含む設定をそろえても、GPUカーネル等による画素差が生じることがあります。</p>
+<pre id="commands"></pre>
+<p>ジョブの終了コード2は、生成が完了し、評価で要確認区間が見つかったことを表します。</p>
+<p><a href="comparison.json">測定値・条件のJSON</a> ／ <a href="vehicle-samples.csv">両視点の検出枠CSV</a> ／ <a href="paired-frame-differences.csv">360枚の対照間画素差CSV</a> ／ <a href="https://github.com/frtkng/cosmos-mock">実験コード</a></p>
+</main>
+<script type="application/json" id="data">__COMPARISON_JSON__</script>
+<script>
+'use strict';
+const D=JSON.parse(document.querySelector('#data').textContent),el=id=>document.getElementById(id),put=(id,t)=>el(id).textContent=t;
+const viewName={wide:'広角',tele:'望遠'},endName={loop:'巻き戻し',hold:'末尾固定'},obs=(f,v,m)=>D.samples.find(s=>s.frame===f&&s.view===v&&s.ending===m);
+const row=(id,items)=>{const tr=el(id).insertRow();for(const value of items){const cell=tr.insertCell();cell.textContent=value}return tr};
+const fmt=n=>n==null?'追跡終了':n.toFixed(3),J=D.run_details,L=J.loop,H=J.hold;
+const a=obs(330,'tele','loop'),b=obs(330,'tele','hold');
+put('conclusion',a.two_boxes&&!b.two_boxes?'元試験では、望遠でも10秒をまたいで車両像の対応が崩れました。11秒には、それまでの先行車に連なる像と、巻き戻ったWSMの指定位置にある像が同時に見えます。WSMを末尾で固定した対照ではこの2枠への分離が消え、入力の巻き戻しがこの現象に寄与したと考えられます。':'入力WSMは出力9.967秒で末尾から先頭に切り替わりました。以下に視点別の車両像と、同じシードで入力末尾を固定した対照での実測を示します。');
+put('tracking','11秒の望遠で、元試験の先行車IoUは '+fmt(a.lead_iou)+'、境界前から追った枠とその時刻の最良枠のIoUは '+fmt(a.track_best_iou)+'。対照ではそれぞれ '+fmt(b.lead_iou)+' と '+fmt(b.track_best_iou)+' でした。');
+const post=m=>D.samples.filter(x=>x.view==='tele'&&x.ending===m&&x.frame>=299),lp=post('loop'),hp=post('hold');
+put('coverage','望遠で9.967秒以降に調べた '+lp.length+' 時点のうち、元試験では '+lp.filter(x=>x.two_boxes).length+' 時点で2枠が分離しました（相互IoU 0.10未満、最良枠はWSMと0.25以上）。末尾固定では '+hp.filter(x=>x.track_best_iou===1).length+'／'+hp.length+' 時点で同じ検出枠を指しました。広角11秒の先行車IoUは元試験 '+fmt(obs(330,'wide','loop').lead_iou)+'、末尾固定 '+fmt(obs(330,'wide','hold').lead_iou)+' でした。');
+for(const f of [297,300,330,342])for(const v of ['tele','wide'])for(const m of (f===330?['loop','hold']:['loop'])){const x=obs(f,v,m);row('observations',[(f/30).toFixed(2)+' 秒',viewName[v],endName[m],fmt(x.lead_iou),x.detections+' ／ '+x.recorded_detections,fmt(x.track_best_iou)])}
+for(const v of ['wide','tele']){const x=D.geometry[v],w=box=>box[2]-box[0];row('geometry',[viewName[v],x.median_px.toFixed(1)+' ／ '+x.max_px.toFixed(1)+' px',x.wrap_px.toFixed(1)+' px',w(x.last_box)+' → '+w(x.first_box)+' px'])}
+for(const [k,t] of [['before_chunk','0～287（切替を含むチャンクの手前）'],['chunk_before_wrap','288～298（同チャンク・切替前）'],['after_wrap','299～359（切替以降）']]){const x=D.paired_mean_rgb_difference[k];row('prefix',[t,x.wide.toFixed(3),x.tele.toFixed(3)])}
+put('hardware','SageMaker '+L.region+'、'+L.instance+' 1台、'+L.run.gpu+'。PyTorch '+L.run.torch+'、CUDA '+L.run.cuda+'。元試験の映像生成・エンコード '+L.run.generation_wall_seconds+' 秒、対照 '+H.run.generation_wall_seconds+' 秒。課金対象は成功した元試験 '+L.billable_seconds+' 秒、対照 '+H.billable_seconds+' 秒。対照のGPU計算料金は '+H.usd_per_hour+' 米ドル/時で約 '+(H.billable_seconds*H.usd_per_hour/3600).toFixed(3)+' 米ドル（税・ストレージ・転送費別）でした。');
+const hf='https://huggingface.co/nvidia/Cosmos3-Nano-Transfer-Auto',scene='/assets/sample_data/daytime_scene';el('source').href=hf+'/tree/'+D.sample_revision+scene;
+for(const [v,camera] of D.cameras.entries())for(const k of ['wsm','rgb','captions']){const file=camera+(k==='captions'?'.json':'.mp4');const tr=row('files',['',D.source_sha256[k][v]]);const link=document.createElement('a');link.href=hf+'/resolve/'+D.sample_revision+scene+'/'+k+'/'+file;link.textContent=k+'/'+file;tr.cells[0].append(link)}
+const pins={};for(const k of ['model_revision','sample_revision','engine_revision','tokenizer_revision','wan_revision'])pins[k]=L.run[k];
+pins['入力VAE']='Wan-AI/Wan2.2-TI2V-5B / Wan2.2_VAE.pth';pins['トークナイザー']='Qwen/Qwen3-VL-8B-Instruct';pins['動画デコーダー']='TAEHV-super / madebyollin/taehv@62f7591f59dfbb4c3c02b7a621d180a9eeaba26c';pins['評価器 SHA-256']='c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063';
+pins['実測環境（2026-11-30／12-01）']='CPython 3.12.10 / GPU driver 595.112.07 / Ubuntu 22.04 SageMaker PyTorch DLC / 320 GiB job volume';pins['WSM・RGBの変換と記録']='PyAV RGB24 832×480、初期画像 [-1,1]。出力 libx264 yuv420p、CRF 21、preset veryfast、GOP 60、30 fps';
+pins['元試験の推論コード']='3e085a706fa05b398f2de8c31b7b4f400c0d60e6';pins['対照の推論コード']='49b0244af5efaad294202d08be6c23e54134d144';pins['DLC']=L.image;
+for(const m of ['loop','hold']){const h=J[m];pins[endName[m]+' 実行ID']=h.job;pins[endName[m]+' ワーカーパッケージ SHA-256']=h.bundle_sha256;pins[endName[m]+' MP4 SHA-256']=h.sha256_mp4;pins[endName[m]+' 実行期限']=h.runtime_minutes_limit+' 分'}
+for(const [k,x] of Object.entries(pins)){const line=document.createElement('p'),n=document.createElement('strong'),code=document.createElement('code');n.textContent=k+'　';code.textContent=x;line.append(n,code);el('pins').append(line)}
+for(const [i,t] of L.run.captions.entries()){const p=document.createElement('p');p.textContent=D.cameras[i]+' — '+t;el('captions').append(p)}
+const slash=String.fromCharCode(92),root='.'+slash,sub='results'+slash;
+const cmd=['git clone https://github.com/frtkng/cosmos-mock.git','Set-Location cosmos-mock','git checkout --detach '+(D.analysis_revision||'main'),"$imageDigest = '"+L.image.split('@')[1]+"'",''];
+for(const m of ['loop','hold']){const dest=root+sub+m;cmd.push(root+'lab.cmd sagemaker --profile ai-lab --region us-east-2 --results '+dest+' run --seconds 12 --instance ml.g7e.4xlarge --image-digest $imageDigest --max-hours 0.25 --wsm-end '+m,'if ($LASTEXITCODE -notin 0,2) { throw "SageMaker job failed" }','$'+m+' = (Get-ChildItem -Directory '+dest+' | Sort-Object Name -Descending | Select-Object -First 1).FullName','')}
+cmd.push(root+'lab.cmd inspect-wsm --loop $loop --hold $hold --out '+root+sub+'wsm-comparison');put('commands',cmd.join(String.fromCharCode(10)));
+const video=el('movie');function go(t){video.pause();video.currentTime=Math.max(0,Math.min(119/30,t))}
+el('seam').onclick=()=>go((298-240)/30);el('eleven').onclick=()=>go(3);
+el('next').onclick=()=>go((Math.round(video.currentTime*30)+1)/30);el('back').onclick=()=>go((Math.round(video.currentTime*30)-1)/30);
+el('speed').onchange=()=>video.playbackRate=Number(el('speed').value);
+video.ontimeupdate=()=>put('clock','原映像 '+(8+Math.min(video.currentTime,119/30)).toFixed(3)+' 秒');
+el('view').onchange=()=>{const t=video.currentTime;video.pause();video.src=el('view').value+'-comparison.mp4';video.addEventListener('loadedmetadata',()=>{go(t);video.playbackRate=Number(el('speed').value)},{once:true})};
+</script></html>

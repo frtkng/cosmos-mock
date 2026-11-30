@@ -15,9 +15,8 @@ def main():
         print(r"Use .\lab.cmd mock --seconds 12 --out run1  or  .\lab.cmd aws plan cosmos")
         return 0
     root = Path(__file__).resolve().parent
-    cloud_entries = {"aws": "cloud.py", "sagemaker": "smjob.py"}
-    is_aws = args[0] in cloud_entries
-    entry = root / cloud_entries.get(args[0], "run.py")
+    entries = {"aws": "cloud.py", "sagemaker": "smjob.py", "inspect-wsm": "inspect_wsm.py"}
+    entry = root / entries.get(args[0], "run.py")
     envdir = root / ".lab-env"
     runner = envdir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not runner.exists():
@@ -27,7 +26,7 @@ def main():
     packages = json.loads(metadata.split("=", 1)[1])
     subprocess.run([str(runner), "-m", "pip", "install", "--quiet", "--disable-pip-version-check",
                     *packages], check=True)
-    return subprocess.run([str(runner), str(entry), *(args[1:] if is_aws else args)]).returncode
+    return subprocess.run([str(runner), str(entry), *(args[1:] if args[0] in entries else args)]).returncode
 
 
 if __name__ == "__main__":
