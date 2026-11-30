@@ -25,6 +25,8 @@ def trace_ok(folder, manifest):
     last_control = 0
     target = manifest["seconds"] * FPS
     if manifest["mode"] == "cosmos":
+        if manifest.get("wsm_end", "loop") not in ("loop", "hold"):
+            return False
         identity = dict(model=MODEL, model_revision=MODEL_REV, engine_revision=ENGINE_REV,
                         sample_revision=SAMPLE_REV, cameras=list(CAMERAS), view_size=list(SIZE),
                         period_frames=PERIOD, control_offset=1, initial_frames_discarded=1, seed=0)
@@ -78,7 +80,9 @@ def audit(folder, cache):
     seconds = manifest["seconds"]
     target = seconds * FPS
     cv2.setNumThreads(3)
-    reference = DriveReference(cache, manifest["control_offset"]) if mode == "cosmos" else None
+    wsm_end = manifest.get("wsm_end", "loop")
+    reference = DriveReference(cache, manifest["control_offset"], wsm_end) if mode == "cosmos" else None
+    looping = reference is not None and wsm_end == "loop"
     samples, events = [], []
     window_deltas = [0.0] * math.ceil(seconds / 4)
     last = None
@@ -120,7 +124,7 @@ def audit(folder, cache):
             if index >= target or not header_ok:
                 continue
             small = luma_thumbnail(frame)
-            seam = bool(reference and (index + manifest["control_offset"]) % PERIOD == 0)
+            seam = looping and (index + manifest["control_offset"]) % PERIOD == 0
             if seam:
                 seam_count += 1
             if last is not None:
@@ -143,7 +147,7 @@ def audit(folder, cache):
             if index % FPS:
                 continue
             t = index // FPS
-            if reference:
+            if looping:
                 phase = index % PERIOD
                 old = cycle_samples.get(phase)
                 if old is not None:
@@ -176,7 +180,7 @@ def audit(folder, cache):
                     scales.append((found[2] - found[0]) / expected_w)
                     # Subtract expected image motion before comparing successive samples.
                     positions.append(((found[:2]+found[2:]) - (expected[:2]+expected[2:])) / (2 * expected_w))
-                    same_cycle = not reference or index % PERIOD != 0
+                    same_cycle = not looping or index % PERIOD != 0
                     if last_positions and last_positions[v] is not None and same_cycle:
                         if np.linalg.norm(positions[v] - last_positions[v]) > LIMITS["max_motion_error_widths"]:
                             mark("motion", v, index, FPS)

@@ -13,6 +13,14 @@ SIZE = (832, 480)
 PERIOD = 300
 
 
+def control_phase(index, wsm_end):
+    if wsm_end == "loop":
+        return index % PERIOD
+    if wsm_end == "hold":
+        return np.minimum(index, PERIOD - 1)
+    raise ValueError(f"Unknown WSM ending: {wsm_end}")
+
+
 def overlap(box, reference):
     a, b = np.asarray(box), np.asarray(reference)
     inter = float(np.prod(np.maximum(0, np.minimum(a[2:], b[2:]) - np.maximum(a[:2], b[:2]))))
@@ -90,17 +98,20 @@ class VehicleDetector:
 
 
 class DriveReference:
-    def __init__(self, cache, offset=1):
+    def __init__(self, cache, offset=1, wsm_end="loop"):
         paths = sample_files(Path(cache))
         self.detector = VehicleDetector(detector_file(Path(cache)))
-        self.boxes = [[wsm_box(rgb) for rgb in decoded(path, stride=FPS, offset=offset)] for path in paths["wsm"]]
+        self.offset, self.wsm_end = offset, wsm_end
+        self.boxes = [{i: wsm_box(rgb) for i, rgb in enumerate(decoded(path))
+                       if i % FPS == offset or (wsm_end == "hold" and i == PERIOD - 1)}
+                      for path in paths["wsm"]]
         self.reference_iou = []
         for camera, path in enumerate(paths["rgb"]):
-            scores = [round(match(self.detector.boxes(rgb, camera), self.boxes[camera][k])[1], 4)
+            scores = [round(match(self.detector.boxes(rgb, camera), self.boxes[camera][k * FPS + offset])[1], 4)
                       for k, rgb in enumerate(decoded(path, stride=FPS, offset=offset))]
             self.reference_iou.append(scores)
         self.calibrated = [sum(x >= 0.25 for x in scores) >= 8 for scores in self.reference_iou]
 
     def observe(self, frame_index, camera, view):
-        phase = frame_index % PERIOD // FPS
+        phase = control_phase(frame_index + self.offset, self.wsm_end)
         return self.boxes[camera][phase], self.detector.boxes(view, camera)

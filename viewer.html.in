@@ -47,7 +47,7 @@ const mock=r.mode==='mock';
 put('scope',mock?'CPU モック検証':'NVIDIA Cosmos3-Nano-Sim-Auto  ·  RGB 2 視点');
 put('summary',judgments[r.verdict]+'。'+(mock?'合成した走行で検証器を試した結果です。':'公開の daytime_scene を使用。判定対象はこのシーンで観測した位置・動き・視点間の整合性です。'));
 put('duration',clock(r.frames/r.fps));put('end',clock(r.seconds));put('frames',r.frames.toLocaleString());put('samples',r.samples.toLocaleString());put('flags',r.events.length);
-put('method',mock?'既知の距離と横位置を持つ先行車を投影し、保存した映像の赤い車体を再検出しました。':'WSM に描かれた先行車の後面と、生成映像で YOLOX が検出した車体を照合しました。10 秒の制御周期の継ぎ目は入力切り替わりとして記録しています。');
+put('method',mock?'既知の距離と横位置を持つ先行車を投影し、保存した映像の赤い車体を再検出しました。':'毎秒、WSM の先行車の後面に最も重なる検出枠を照合します。他の車両の出現・消失や個体の入れ替わりは、この指標の対象外です。'+(r.run.wsm_end==='hold'?'この対照試験は入力の末尾を固定しました。':'この試験は 10 秒の入力を繰り返しました。'));
 put('continuity',(r.integrity?'完了':'未成立')+' ／ 30 fps、PTS 異常 '+r.pts_errors+' 件、生成履歴 '+(r.trace_valid?'連続':'異常')+'。');
 put('detail','シード '+r.run.seed+' ／ '+r.run.chunks+' チャンク ／ 制御の継ぎ目 '+r.input_seams+' 回 ／ 継ぎ目の急変 '+r.seam_view_cuts+' 視点回。');
 if(!mock)el('controls').hidden=false;

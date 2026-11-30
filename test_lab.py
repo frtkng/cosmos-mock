@@ -9,6 +9,7 @@ from assets import CAMERAS, ENGINE_REV, MODEL, MODEL_REV, SAMPLE_REV
 from evaluate import audit, trace_ok
 from media import write_json
 from mock import generate
+from vision import DriveReference, control_phase
 
 
 class MeasurementTests(unittest.TestCase):
@@ -44,6 +45,18 @@ class MeasurementTests(unittest.TestCase):
         rows = path.read_text().splitlines()
         path.write_text("\n".join(rows[:1]+rows[2:])+"\n")
         self.assertEqual(audit(self.folder, self.folder)["verdict"], "INVALID")
+
+    def test_control_and_expected_detection_use_the_same_boundary_frame(self):
+        from unittest.mock import Mock
+        ref = DriveReference.__new__(DriveReference)
+        ref.offset = 1
+        ref.detector = Mock()
+        ref.boxes = [{i: i for i in range(300)}]
+        for ending, want in (("loop", [299, 0, 1, 31]), ("hold", [299, 299, 299, 299])):
+            ref.wsm_end = ending
+            for index, phase in zip([298, 299, 300, 330], want, strict=True):
+                self.assertEqual(control_phase(index + 1, ending), phase)
+                self.assertEqual(ref.observe(index, 0, None)[0], phase)
 
     def test_short_movie_with_hour_label_is_invalid(self):
         generate(self.folder, 4, "none")

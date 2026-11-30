@@ -11,13 +11,13 @@ from huggingface_hub import hf_hub_download, snapshot_download
 
 from assets import CAMERAS, ENGINE_REV, MODEL, MODEL_REV, SAMPLE_REV, TOKENIZER_REV, sample_files
 from media import FPS, Movie, Trace
-from vision import PERIOD, SIZE, decoded
+from vision import PERIOD, SIZE, control_phase, decoded
 
 WAN_REV = "921dbaf3f1674a56f47e83fb80a34bac8a8f203e"
 
 
 @torch.inference_mode()
-def generate(folder, cache, seconds):
+def generate(folder, cache, seconds, wsm_end="loop"):
     from cosmos3_nano_sim_auto.config import (
         DEFAULT_ATTENTION_SCOPE, DEFAULT_DENOISE_STEPS, DEFAULT_HISTORY_FRAMES,
         DEFAULT_TEMPORAL_WINDOW_SECONDS, denoise_schedule,
@@ -67,7 +67,7 @@ def generate(folder, cache, seconds):
     del encode
 
     def control_frames(start, end):
-        phases = np.arange(start, end) % PERIOD
+        phases = control_phase(np.arange(start, end), wsm_end)
         return torch.from_numpy(np.concatenate([clip[phases] for clip in controls])).to(device)
 
     provider = RenderedControls(control_frames, make_control_encode_streams(
@@ -88,7 +88,7 @@ def generate(folder, cache, seconds):
                   gpu_memory_bytes=torch.cuda.get_device_properties(device).total_memory,
                   torch=str(torch.__version__), cuda=torch.version.cuda, period_frames=PERIOD,
                   control_offset=1, initial_frames_discarded=1, history_latents=DEFAULT_HISTORY_FRAMES,
-                  captions=captions)
+                  captions=captions, wsm_end=wsm_end)
     decoded_to = 0
     with Movie(folder / "drive.mp4", 2 * SIZE[0], SIZE[1]) as movie:
         while not rollout.is_finished:
@@ -122,8 +122,9 @@ if __name__ == "__main__":
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--seconds", type=int, required=True, choices=range(4, 3601), metavar="4..3600")
+    parser.add_argument("--wsm-end", choices=("loop", "hold"), default="loop")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     if any(args.out.iterdir()):
         parser.error("--out must be empty to start a new rollout")
-    generate(args.out, args.cache, args.seconds)
+    generate(args.out, args.cache, args.seconds, args.wsm_end)

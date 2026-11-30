@@ -86,7 +86,7 @@ def start(session, config, rates, image):
         resources["InstancePreferences"] = [{"InstanceType": instance} for instance in rates]
     request = dict(backend="sagemaker", region=session.region_name, job=job, count=1,
                    image=image, image_tag=DLC_TAG, bundle_sha256=checksum, hourly_usd_by_instance=rates,
-                   seconds=config["seconds"], max_minutes=config["max_minutes"])
+                   seconds=config["seconds"], max_minutes=config["max_minutes"], wsm_end=config["wsm_end"])
     s3.put_object(Bucket=bucket, Key=f"{run}/request.json", Body=json.dumps(request).encode())
     print(f"Submitting {job} in {session.region_name}", flush=True)
     sm.create_training_job(
@@ -99,7 +99,8 @@ def start(session, config, rates, image):
         OutputDataConfig={"S3OutputPath": f"s3://{bucket}/{run}/service-output"},
         StoppingCondition={"MaxRuntimeInSeconds": config["max_minutes"] * 60, "MaxPendingTimeInSeconds": 1800},
         Environment={"LAB_BUCKET": bucket, "LAB_RUN": job, "LAB_MODE": "cosmos", "LAB_SHA256": checksum,
-                     "LAB_SECONDS": str(config["seconds"]), "AWS_DEFAULT_REGION": session.region_name})
+                     "LAB_SECONDS": str(config["seconds"]), "LAB_WSM_END": config["wsm_end"],
+                     "AWS_DEFAULT_REGION": session.region_name})
     return job
 
 
@@ -173,6 +174,8 @@ def main():
     for command in ("quote", "run"):
         sub = commands.add_parser(command)
         sub.add_argument("--seconds", type=int, default=12)
+        sub.add_argument("--wsm-end", choices=("loop", "hold"), default="loop",
+                         help="After the sample ends, rewind it or hold its last WSM frame")
         sub.add_argument("--max-hours", type=float)
         sub.add_argument("--instance", choices=TYPES, default=TYPES[0])
         sub.add_argument("--fallback-instance", action="append", choices=TYPES, default=[],
@@ -183,6 +186,7 @@ def main():
     if args.command == "wait":
         return wait(session, args.job, args.results)
     config = cloud.plan("cosmos", args.seconds, args.max_hours)
+    config["wsm_end"] = args.wsm_end
     instances = dict.fromkeys([args.instance, *args.fallback_instance])
     rates = {instance: hourly_rate(session, instance) for instance in instances}
     image = training_image(session)
