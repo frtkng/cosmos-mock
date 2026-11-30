@@ -2,7 +2,7 @@
 
 2026年12月1日（日本時間）時点で、AWS上の実モデルでは広角・望遠の12秒生成を4条件で完了しました。連続WSMと、同じシーンの入力を10秒で巻き戻す対照まで比較済みです。最初の問いである「1時間の連続走行で車の位置・個体・動きが保たれるか」は未検証です。1時間を全数検証したのはCPUモックです。
 
-**再開には別PCのGitHubログインだけで足ります。** 書き込み権限のあるアカウントで下の試験記録を開くと、本文に4条件の数値と費用、添付に元映像・WSM・CSV・HTMLがあります。旧PCのチャット、ローカルパス、AWSセッションは復元に使いません。[試験記録と成果物を開く（ドラフト）](https://github.com/frtkng/cosmos-mock/releases/tag/untagged-5e3bc35c6ec3a16852f1)
+**再開には別PCのGitHubログインだけで足ります。** 書き込み権限のあるアカウントでReleasesの **「2026-12-01 走行試験の引き継ぎ」** を開くと、本文に4条件の数値と費用、添付に元映像・WSM・CSV・HTMLがあります。旧PCのチャット、ローカルパス、AWSセッションは復元に使いません。[試験記録と成果物を開く（Releases）](https://github.com/frtkng/cosmos-mock/releases)
 
 ## 別PCのCodexに最初に貼る文
 
@@ -21,13 +21,15 @@
 
 ## 映像とレポートを復元する
 
-ブラウザではドラフトの **Assets** から `Cosmos-Sim-Auto-Continuous-12s.zip` を保存し、展開先の `index.html` を開きます。「望遠」から「11秒」を選ぶと、左列にWSM、右列に生成映像が4条件同時に出ます。望遠2.1～2.9秒と広角8.2～8.4秒の拡大画像は、その下の「連続入力でも残った例」にあります。ドラフトが404なら、書き込み権限のあるアカウントでGitHubにサインインしてください。[試験記録と添付ファイル](https://github.com/frtkng/cosmos-mock/releases/tag/untagged-5e3bc35c6ec3a16852f1)
+ブラウザではドラフトの **Assets** から `Cosmos-Sim-Auto-Continuous-12s.zip` を保存し、展開先の `index.html` を開きます。「望遠」から「11秒」を選ぶと、左列にWSM、右列に生成映像が4条件同時に出ます。望遠2.1～2.9秒と広角8.2～8.4秒の拡大画像は、その下の「連続入力でも残った例」にあります。ドラフトが一覧に出ない場合は書き込み権限のあるアカウントでGitHubにサインインしてください。[試験記録と添付ファイル](https://github.com/frtkng/cosmos-mock/releases)
 
 GitHub CLIで復元する場合は、クローンしたリポジトリのルートで実行します。新しいPCで `gh auth status` が未ログインなら `gh auth login --hostname github.com --web` を使えます。
 
 ```powershell
 gh release download handoff-2026-12-01 --repo frtkng/cosmos-mock --pattern Cosmos-Sim-Auto-Continuous-12s.zip --pattern STUDY-RESULTS.md --pattern SHA256SUMS.txt --dir results/handoff --skip-existing
 ```
+
+リリースIDは `464087210` です。将来ドラフト名やタグが変更された場合も、`gh api repos/frtkng/cosmos-mock/releases/464087210 --jq .tag_name` で現在のダウンロード用タグを取得できます。
 
 Windows PowerShellで展開して開く例です。SHA-256は取得済みアーカイブにも照合できます。
 
