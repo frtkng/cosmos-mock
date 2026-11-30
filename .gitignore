@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.lab-env/
+.sim-auto-cache/
+.aws/
+.env
+.env.*
+/runs/
+/results/
+/examples/hour/
+/examples/fault/

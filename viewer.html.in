@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__ ｜ 走行検証</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5f3;color:#162b32;font:15px/1.6 "Segoe UI","Yu Gothic",sans-serif}
+main{max-width:1060px;margin:auto;padding:36px 28px 56px}header{border-bottom:2px solid #233e45;padding:0 0 20px}
+h1{font-size:clamp(26px,4.4vw,46px);line-height:1.22;margin:.15em 0 .27em;letter-spacing:-.04em}
+h2{font-size:18px;margin:0 0 10px}.sub,small{color:#4a6469}.grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0}
+.stat,section{background:white;border:1px solid #cfdbd7;border-radius:8px}.stat{padding:12px 16px}.stat b{display:block;font-size:23px;font-variant-numeric:tabular-nums}
+section{margin:14px 0;padding:18px 20px}video{display:block;width:100%;background:#1e2e33;border-radius:5px}
+.labels{display:flex;text-align:center;font-weight:600;font-size:12px}.labels span{width:50%;padding:5px}
+.timeline{display:flex;gap:2px;width:100%;height:52px;margin:12px 0 2px}.timeline button{border:0;min-width:0;flex:1;background:#317e72;border-radius:2px;cursor:pointer}
+.timeline button.flag{background:#cd693c}.timeline button:focus,.timeline button:hover{outline:2px solid #172e35;outline-offset:1px;z-index:1}
+.axis{display:flex;justify-content:space-between;color:#456066;font-size:12px}.read{display:flex;gap:18px;align-items:baseline;flex-wrap:wrap}
+strong{color:#1a524b}a{color:#11665f}p{margin:7px 0}.links{display:flex;gap:16px;flex-wrap:wrap;margin:15px 0}
+select,button.control{max-width:100%;font:inherit;padding:6px 10px;border:1px solid #a8beb7;border-radius:5px;background:white}
+dl{display:grid;grid-template-columns:10em 1fr;gap:8px 14px}dt{color:#50676a}dd{margin:0}summary{cursor:pointer}
+@media(max-width:680px){main{padding:19px 12px}.grid{grid-template-columns:1fr 1fr;gap:6px}.stat,section{padding:12px}.stat b{font-size:19px}dl{grid-template-columns:1fr}dd{margin-bottom:6px}}
+</style>
+<main>
+<header><div class="sub" id="scope"></div><h1>__TITLE__ の走行検証</h1><div id="summary"></div></header>
+<div class="grid">
+<div class="stat"><small>映像時間</small><b id="duration"></b></div><div class="stat"><small>復号フレーム数</small><b id="frames"></b></div>
+<div class="stat"><small>位置の観測時刻</small><b id="samples"></b></div><div class="stat"><small>要確認区間</small><b id="flags"></b></div></div>
+<section><h2>同期した走行映像</h2><div class="labels"><span>前方・広角</span><span>前方・望遠</span></div>
+<video controls preload="metadata" playsinline src="drive.mp4"></video>
+<p id="controls" hidden><a href="controls.mp4">同じ 2 視点の入力 WSM を開く（10 秒）</a></p></section>
+<section><h2>時間帯を選ぶ</h2><p class="sub">1 本が 1 分です。橙色は検出項目がしきい値を超えた区間です。選ぶと映像が移動します。</p>
+<div class="timeline" id="timeline" aria-label="分ごとの再生位置"></div><div class="axis"><span>00:00</span><span id="end"></span></div>
+<p id="minute"></p><div id="issues"></div></section>
+<section><h2>検証条件と読み方</h2><p id="method"></p>
+<dl><dt>連続性</dt><dd id="continuity"></dd><dt>先行車の位置</dt><dd>毎秒、映像から検出した車両の矩形と、同時刻の基準矩形を比較。IoU（重なり率）が 0.25 未満なら要確認。</dd>
+<dt>2 視点の大きさ</dt><dd>各視点の車幅をその基準幅で割り、両視点の比の対数の絶対値が 0.55 を超えた時刻を表示。位置を照合できた時刻で算出。</dd>
+<dt>時間的な変化</dt><dd>全フレームで静止と急な画面変化を検査。各秒の位置誤差の変化、冒頭と末尾の各 5 分間の IoU 中央値の差も記録。</dd>
+<dt>目視で見る点</dt><dd>前後のフレームで先行車の同一性、タイヤと路面の接地、対向車が遮蔽物を通過するときの表示を確認。</dd></dl>
+<details><summary>測定値と実行条件</summary><p id="detail"></p><div class="links"><a href="report.json">判定 JSON</a><a href="samples.csv">毎秒の観測</a><a href="windows-4s.csv">4 秒集計</a><a href="minutes.csv">1 分集計</a><a href="chunks.jsonl">生成履歴</a></div></details></section>
+</main>
+<script type="application/json" id="data">__DATA__</script>
+<script>
+'use strict';
+const r=JSON.parse(document.querySelector('#data').textContent),v=document.querySelector('video');
+const el=id=>document.getElementById(id),put=(id,s)=>{el(id).textContent=s};
+const clock=s=>Math.floor(s/60).toString().padStart(2,'0')+':'+Math.floor(s%60).toString().padStart(2,'0');
+const names={freeze:'映像の静止',cut:'急な画面変化',cycle_replay:'前周期と同じ映像の疑い',position_or_missing:'位置ずれ・未検出',motion:'移動の不連続',cross_view_size:'視点間の車幅差',drift:'終盤の位置精度低下'};
+const judgments={WITHIN_LIMITS:'観測した項目は基準内',REVIEW:'映像の確認が必要',INVALID:'収録・生成履歴の検証に失敗',INCONCLUSIVE:'検出器の基準精度が不足'};
+const mock=r.mode==='mock';
+put('scope',mock?'CPU モック検証':'NVIDIA Cosmos3-Nano-Sim-Auto  ·  RGB 2 視点');
+put('summary',judgments[r.verdict]+'。'+(mock?'合成した走行で検証器を試した結果です。':'公開の daytime_scene を使用。判定対象はこのシーンで観測した位置・動き・視点間の整合性です。'));
+put('duration',clock(r.frames/r.fps));put('end',clock(r.seconds));put('frames',r.frames.toLocaleString());put('samples',r.samples.toLocaleString());put('flags',r.events.length);
+put('method',mock?'既知の距離と横位置を持つ先行車を投影し、保存した映像の赤い車体を再検出しました。':'WSM に描かれた先行車の後面と、生成映像で YOLOX が検出した車体を照合しました。10 秒の制御周期の継ぎ目は入力切り替わりとして記録しています。');
+put('continuity',(r.integrity?'完了':'未成立')+' ／ 30 fps、PTS 異常 '+r.pts_errors+' 件、生成履歴 '+(r.trace_valid?'連続':'異常')+'。');
+put('detail','シード '+r.run.seed+' ／ '+r.run.chunks+' チャンク ／ 制御の継ぎ目 '+r.input_seams+' 回 ／ 継ぎ目の急変 '+r.seam_view_cuts+' 視点回。');
+if(!mock)el('controls').hidden=false;
+function seek(s){const go=()=>{v.currentTime=s};if(v.readyState>=1)go();else{v.addEventListener('loadedmetadata',go,{once:true});v.load()}}
+function show(m){put('minute',clock(m.start_s)+'–'+clock(m.end_s)+'　平均 IoU　広角 '+m.wide_iou.toFixed(2)+' ／ 望遠 '+m.tele_iou.toFixed(2))}
+for(const m of r.minutes){const b=document.createElement('button');b.className=m.flagged?'flag':'';b.title=clock(m.start_s)+' '+(m.flagged?'要確認':'基準内');b.ariaLabel=b.title;b.onclick=()=>{seek(m.start_s);show(m)};el('timeline').append(b)}
+if(r.minutes.length)show(r.minutes[0]);v.ontimeupdate=()=>{const m=r.minutes[Math.floor(v.currentTime/60)];if(m)show(m)};
+if(r.events.length){const label=document.createElement('label');label.textContent='要確認区間　';const menu=document.createElement('select');
+r.events.forEach((e,i)=>{const o=new Option(clock(e.start)+'–'+clock(e.end)+'　'+names[e.kind]+' ／ '+(e.view===0?'広角':e.view===1?'望遠':'両視点'),String(i));menu.add(o)});
+const jump=()=>seek(Math.max(0,r.events[menu.selectedIndex].start-1));menu.onchange=jump;label.append(menu);el('issues').append(label);
+const b=document.createElement('button');b.className='control';b.textContent='1 秒前から確認';b.onclick=jump;el('issues').append(b)}
+</script></html>

@@ -1,0 +1,164 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: One bounded CPU or single-GPU Sim-Auto experiment, with private results.
+Parameters:
+  ArtifactBucket: {Type: String, AllowedPattern: '[a-z0-9.-]+'}
+  AssetKey: {Type: String, AllowedPattern: 'packages/[a-f0-9]{64}[.]tgz'}
+  RunId: {Type: String, AllowedPattern: '[a-z0-9-]+'}
+  Mode: {Type: String, AllowedValues: [mock, cosmos]}
+  Seconds: {Type: Number, MinValue: 4, MaxValue: 3600}
+  Deadline: {Type: String, AllowedPattern: '[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}'}
+  MaxMinutes: {Type: Number, MinValue: 15, MaxValue: 1440}
+  ImageId: {Type: AWS::EC2::Image::Id}
+  RootDevice: {Type: String, AllowedPattern: '/dev/[a-z0-9]+'}
+  DiskGiB: {Type: Number, MinValue: 12, MaxValue: 1000}
+  InstanceType: {Type: String, AllowedValues: [c7i.large, g7e.2xlarge, g7e.4xlarge]}
+  PlacementAZ: {Type: String, Default: ''}
+  DefaultVpcId: {Type: String, Default: '', AllowedPattern: '(|vpc-[0-9a-f]+)'}
+Conditions:
+  IsolatedNetwork: !Equals [!Ref DefaultVpcId, '']
+  RegionalPlacement: !Not [!Condition IsolatedNetwork]
+Resources:
+  Network:
+    Type: AWS::EC2::VPC
+    Condition: IsolatedNetwork
+    Properties: {CidrBlock: 10.84.0.0/24, EnableDnsSupport: true, EnableDnsHostnames: true}
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Condition: IsolatedNetwork
+  Attachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Condition: IsolatedNetwork
+    Properties: {VpcId: !Ref Network, InternetGatewayId: !Ref InternetGateway}
+  Subnet:
+    Type: AWS::EC2::Subnet
+    Condition: IsolatedNetwork
+    Properties: {VpcId: !Ref Network, CidrBlock: 10.84.0.0/26, MapPublicIpOnLaunch: true, AvailabilityZone: !Ref PlacementAZ}
+  Routes:
+    Type: AWS::EC2::RouteTable
+    Condition: IsolatedNetwork
+    Properties: {VpcId: !Ref Network}
+  InternetRoute:
+    Type: AWS::EC2::Route
+    Condition: IsolatedNetwork
+    DependsOn: Attachment
+    Properties: {RouteTableId: !Ref Routes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref InternetGateway}
+  SubnetRouting:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Condition: IsolatedNetwork
+    Properties: {SubnetId: !Ref Subnet, RouteTableId: !Ref Routes}
+  WorkerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: IsolatedNetwork
+    DependsOn: [InternetRoute, SubnetRouting]
+    Properties:
+      GroupDescription: Outbound package and asset downloads
+      VpcId: !Ref Network
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}
+  RegionalSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: RegionalPlacement
+    Properties:
+      GroupDescription: Outbound package and asset downloads in the default VPC
+      VpcId: !Ref DefaultVpcId
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}
+  WorkerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: ec2.amazonaws.com}, Action: 'sts:AssumeRole'}]
+      Policies:
+        - PolicyName: ReadBundleWriteOneRun
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: 's3:GetObject'
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${ArtifactBucket}/${AssetKey}'
+              - Effect: Allow
+                Action: ['s3:PutObject', 's3:AbortMultipartUpload']
+                Resource: !Sub 'arn:${AWS::Partition}:s3:::${ArtifactBucket}/runs/${RunId}/*'
+  Profile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: {Roles: [!Ref WorkerRole]}
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateData:
+        InstanceInitiatedShutdownBehavior: terminate
+        MetadataOptions: {HttpTokens: required, HttpEndpoint: enabled, HttpPutResponseHopLimit: 1}
+        IamInstanceProfile: {Arn: !GetAtt Profile.Arn}
+        ImageId: !Ref ImageId
+        InstanceType: !Ref InstanceType
+        SecurityGroupIds: [!If [RegionalPlacement, !GetAtt RegionalSecurityGroup.GroupId, !GetAtt WorkerSecurityGroup.GroupId]]
+        BlockDeviceMappings:
+          - DeviceName: !Ref RootDevice
+            Ebs: {VolumeType: gp3, VolumeSize: !Ref DiskGiB, Encrypted: true, DeleteOnTermination: true}
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            set -Eeuo pipefail
+            exec > >(tee -a /var/log/sim-auto.log) 2>&1
+            trap 'rc=$?; echo "worker exit=$rc"; /sbin/shutdown -h now' EXIT
+            systemd-run --unit=sim-auto-deadline --on-active=${MaxMinutes}m /sbin/shutdown -h now
+            export DEBIAN_FRONTEND=noninteractive AWS_DEFAULT_REGION='${AWS::Region}'
+            export LAB_BUCKET='${ArtifactBucket}' LAB_RUN='${RunId}' LAB_ASSET='${AssetKey}'
+            export LAB_MODE='${Mode}' LAB_SECONDS='${Seconds}'
+            install -d /opt/sim-auto
+            cd /opt/sim-auto
+            apt-get -o Acquire::Retries=3 update -qq
+            apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=300 install -y -qq python3-boto3 python3-venv git
+            /usr/bin/python3 - <<'PY'
+            import boto3, hashlib, os, pathlib, tarfile
+            key = os.environ['LAB_ASSET']
+            s3 = boto3.client('s3')
+            s3.download_file(os.environ['LAB_BUCKET'], key, 'bundle.tgz')
+            blob = pathlib.Path('bundle.tgz')
+            assert hashlib.sha256(blob.read_bytes()).hexdigest() == pathlib.Path(key).stem
+            with tarfile.open(blob) as bundle:
+                bundle.extractall('.', filter='data')
+            PY
+            /usr/bin/python3 worker.py
+  Worker:
+    Type: AWS::EC2::Instance
+    Properties:
+      SubnetId: !If [RegionalPlacement, !Ref 'AWS::NoValue', !Ref Subnet]
+      LaunchTemplate: {LaunchTemplateId: !Ref LaunchTemplate, Version: !GetAtt LaunchTemplate.LatestVersionNumber}
+      Tags:
+        - {Key: Name, Value: !Sub 'sim-auto-${RunId}'}
+  DeadlineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: scheduler.amazonaws.com}
+            Action: 'sts:AssumeRole'
+            Condition: {StringEquals: {'aws:SourceAccount': !Ref 'AWS::AccountId'}}
+      Policies:
+        - PolicyName: TerminateThisWorker
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: 'ec2:TerminateInstances'
+                Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/${Worker}'
+  DeadlineSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      ScheduleExpression: !Sub 'at(${Deadline})'
+      ScheduleExpressionTimezone: UTC
+      FlexibleTimeWindow: {Mode: 'OFF'}
+      Target:
+        Arn: !Sub 'arn:${AWS::Partition}:scheduler:::aws-sdk:ec2:terminateInstances'
+        RoleArn: !GetAtt DeadlineRole.Arn
+        Input: !Sub '{"InstanceIds":["${Worker}"]}'
+        RetryPolicy: {MaximumEventAgeInSeconds: 3600, MaximumRetryAttempts: 8}
+Outputs:
+  InstanceId: {Value: !Ref Worker}
+  RunPrefix: {Value: !Sub 's3://${ArtifactBucket}/runs/${RunId}/'}
