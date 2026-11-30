@@ -15,7 +15,12 @@ def main():
         print(r"Use .\lab.cmd mock --seconds 12 --out run1  or  .\lab.cmd aws plan cosmos")
         return 0
     root = Path(__file__).resolve().parent
-    entries = {"aws": "cloud.py", "sagemaker": "smjob.py", "inspect-wsm": "inspect_wsm.py"}
+    entries = {
+        "aws": "cloud.py",
+        "sagemaker": "smjob.py",
+        "inspect-wsm": "inspect_wsm.py",
+        "compare-drives": "compare_drives.py",
+    }
     entry = root / entries.get(args[0], "run.py")
     envdir = root / ".lab-env"
     runner = envdir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")

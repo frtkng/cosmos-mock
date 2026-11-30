@@ -67,6 +67,36 @@ class MeasurementTests(unittest.TestCase):
         held, _ = observe([old, new], old, tracked, ANCHOR + 3)
         self.assertEqual((held["track_best_iou"], held["two_boxes"]), (1.0, False))
 
+    def test_recorded_input_does_not_wrap_or_extend_past_its_end(self):
+        from residential import frame_indices
+        ids = frame_indices(0, 361, 390, "continuous")
+        self.assertEqual(ids.tolist(), list(range(361)))
+        self.assertEqual(frame_indices(298, 302, 390, "loop").tolist(), [298, 299, 0, 1])
+        self.assertEqual(frame_indices(298, 302, 390, "hold").tolist(), [298, 299, 299, 299])
+        with self.assertRaises(ValueError):
+            frame_indices(389, 391, 390, "continuous")
+        with self.assertRaises(ValueError):
+            frame_indices(298, 301, 299, "loop")
+
+    def test_nearer_truck_occluding_a_small_target_uses_target_area(self):
+        import numpy as np
+        from drive_report import shaded
+        subject = np.array([50, 90, 60, 100])
+        truck = np.array([55, 50, 155, 150])
+        self.assertTrue(shaded(subject, {2: (truck, 12)}, 25))
+        self.assertFalse(shaded(subject, {2: (truck, 30)}, 25))
+
+    def test_sustained_mismatch_depends_on_duration_and_track(self):
+        from compare_drives import summarize
+        frames = [297, 298, 299, 300, 303, 306, 309, 312]
+        tracks = [1, 1, 1, 1, 1, 2, 2, None]
+        rows = [
+            dict(frame=f, focus=None, vehicles=[] if track is None else [
+                dict(track=track, weak=True, residual_widths_per_100ms=None)])
+            for f, track in zip(frames, tracks, strict=True)
+        ]
+        self.assertEqual(summarize(rows)["sustained"], [[297, 303, 1]])
+
     def test_short_movie_with_hour_label_is_invalid(self):
         generate(self.folder, 4, "none")
         path = self.folder / "run.json"

@@ -6,6 +6,7 @@
 
 | 試験 | 結果 |
 |---|---|
+| AWS SageMaker・13秒の連続WSMから実モデルで12秒（2026-12-01 JST） | 広角・望遠とも9.967秒から末尾まで、入力に対応しにくい車両像が0.20秒以上続いた区間は0件。望遠の2.1～2.9秒など、別の時刻にはずれが残った。下記「連続走行の12秒」で4条件を比較 |
 | AWS SageMaker・実モデル 12 秒（2026-11-30） | オハイオの `ml.g7e.4xlarge` で広角・望遠を同時生成。30 fps の 360 フレームを全数復号し、時刻の欠落は 0 件。広角の 10 ～ 12 秒に位置ずれ。追加の車両追跡は望遠でも境界前後の照合先の切り替わりを検出 |
 | CPU 合成走行・60 分 | 30 fps、108,000 フレームを全数復号。時刻の欠落は 0 件。2 視点で毎秒先行車を照合し、要確認区間は 0 件 |
 | 故障を入れた対照実験・24 秒 | 望遠の先行車だけを右に 42 ピクセル移動。12 秒から 16 秒に要確認区間を検出。配布用 ZIP の `examples/fault/report.html` で確認可能 |
@@ -90,6 +91,47 @@ $hold = (Get-ChildItem -Directory results\hold | Sort-Object Name -Descending | 
 
 結果は `results/wsm-comparison/index.html`。望遠と広角を切り替え、元試験・対照・入力 WSM・同位相の参照実写をコマ送りで確認できます。記録済みの 2 ジョブがあれば最後のコマンドだけで再解析できます。Linux・macOS では `uv run --python 3.12 inspect_wsm.py --loop <元試験フォルダー> --hold <対照フォルダー> --out <出力先>` を使います。解析用の配布 ZIP では `runs/loop` と `runs/hold` に必要な実行記録を収録しています。
 
+### 連続走行の12秒を再現する
+
+前回使った NVIDIA Transfer-Auto の昼間道路サンプルには10秒までの映像が入っています。今回の12秒には NVIDIA OmniDreams の住宅街 `clipgt-residential-iter1500` を使用しました。記録されている2996枚のカメラ姿勢、3D車両軌跡、レンズ校正から公式Ludusレンダラーで冒頭390枚（30 fps、13秒）のWSMを作成しています。広角・望遠の初期画像はこの住宅街に対応したNVIDIA FirstFrameGenの各1枚、文章は付属プロンプトです。前回は別の道路の冒頭実写とカメラ別の文章を使いました。[固定版の住宅街素材](https://huggingface.co/datasets/nvidia/omni-dreams-scenes/tree/f43878c19e2a897819ad18d7c7bbd10da7c348ce/scenes/synthetic-first-frames) ／ [公式レンダラー](https://github.com/NVIDIA/flashdreams/blob/018a4ee9e792d45b1b6336ebdc4fc451090640df/integrations_v2/cosmos3_nano_sim_auto/impl/conditioning/ludus_controls.py)
+
+住宅街で連続入力と巻き戻しの2本を生成しました。モデル、FlashDreams、BF16・4段推論、シード0、コンテナ、AWSインスタンスは前回と同じです。住宅街の2本は、入力の元画素、初期画像、プロンプトのハッシュまたは内容も一致します。連続条件では実際の入力呼び出しが0～360番を順番に読み、出力0～359番が入力1～360番に対応します。巻き戻し条件では出力299番（9.967秒）の入力が0番に戻ります。収録の検証は両視点の全フレームの時刻とロスレスWSMの画素列を照合します。
+
+```powershell
+$digest = 'sha256:86fbaa7cef705829a5cb92de9abca974817ca8b274b3b3d978cc2778b458ee67'
+.\lab.cmd sagemaker --profile ai-lab --region us-east-2 --results results\residential-continuous run --scene residential --wsm-end continuous --seconds 12 --instance ml.g7e.4xlarge --image-digest $digest --max-hours 0.5
+.\lab.cmd sagemaker --profile ai-lab --region us-east-2 --results results\residential-loop run --scene residential --wsm-end loop --seconds 12 --instance ml.g7e.4xlarge --image-digest $digest --max-hours 0.5
+```
+
+上の2本は有料です。実測でそれぞれ300秒と294秒が課金対象となり、GPU計算料は2本で0.825米ドルでした。再生と保存済み映像の再解析は手元のCPUでできます。
+
+全4本を同一の道路領域 (60,144)～(772,456) で測定しています。YOLOXが車・バス・トラックと判定した枠の中央60%で、同時刻の入力WSMの車両色が10%未満の枠を計数します。10 Hzと境界周辺・末尾の追加時刻で検出し、IoU 0.30以上でつながる同じ候補で0.20秒以上続く場合に1区間と数えます。画面端に触れる枠、幅12 px・高さ10 pxのどちらかを下回る枠、自車ボンネットに相当する下端の広い枠を除外します。住宅街では実際の3D軌跡もカメラごとに投影し、検出位置・移動量と照合します。隠れた車や遠く小さい車、WSMの注釈漏れがあるため、この集計から実際に増えた車の台数は確定できません。
+
+9.967秒から末尾までの22時刻で、入力との対応が弱い像が続いた区間を集計しました。括弧内は入力との対応が弱かった検出枠数／全検出枠数です。
+
+| 入力 | 広角120° | 望遠30° |
+|---|---:|---:|
+| 住宅街・連続 | 0区間（1/154） | 0区間（3/178） |
+| 同じ住宅街・10秒巻き戻し | 2区間（24/143） | 4区間（46/228） |
+| 前回の昼間道路・10秒巻き戻し | 0区間（2/81） | 3区間（42/210） |
+| 前回の昼間道路・末尾固定 | 0区間（2/72） | 0区間（0/88） |
+
+住宅街の巻き戻しで入力上のカメラ位置が1コマで140.076 m戻る一方、同じ箇所の連続入力では0.4615 m進みます。巻き戻し先のWSMで対象トラックが見えなくなった後も、生成された望遠映像にはトラックが残り、手前に別の車両像が現れました。境界前の冒頭9秒の道路領域では、住宅街2本の生成画素の平均絶対差は両視点とも0.0000でした。連続入力でも望遠2.1～2.9秒の暗い車両像、広角8.2～8.4秒の遠方車両の位置にはずれが見られました。遮蔽を除く境界後16時刻で、特定のトラックの投影位置に検出を照合できたのは広角0回、望遠15回です。
+
+試験結果のZIPを展開し `index.html` を開くと、広角・望遠の比較映像、入力と生成映像のコマ送り、CSV、元の12秒のMP4を確認できます。付属の `aws-bundles` には各ジョブに実際に送信したソースアーカイブと起動スクリプトがあります。AWS上の非公開コピーは実行アカウントから14日間取得できます。別PCでこのリポジトリを開き、そのPCでAWSのプロファイルを用意して実行してください。
+
+```powershell
+.\lab.cmd sagemaker --profile ai-lab --region us-east-2 download-comparison sim-auto-20261130-230858-c680ddec
+Expand-Archive .\Cosmos-Sim-Auto-Continuous-12s.zip -DestinationPath .\comparison
+Start-Process .\comparison\index.html
+```
+
+ZIPの展開先から次のコマンドを実行すると、同梱した4本の映像から測定値と比較ページを再生成します。初回は固定版の検出器と入力素材を取得します。AWSの認証は不要です。
+
+```powershell
+.\code\lab.cmd compare-drives --continuous .\continuous --residential-loop .\residential-loop --previous-loop .\previous-loop --previous-hold .\previous-hold --out .\reproduced
+```
+
 ### EC2 ジョブの時間と片付け
 
 - 実モデルは `g7e.2xlarge` 1 台（8 vCPU、RTX PRO 6000 Blackwell 96 GB）、CPU モックは `c7i.large` 1 台を使います。ジョブごとに新しい環境を作るため、ダウンロード・初期化時間も課金対象です。映像の 60 分と AWS での経過時間は別々に計測します。EBS、パブリック IPv4、S3、転送費は EC2 単価に加算されます。
@@ -130,3 +172,5 @@ $hold = (Get-ChildItem -Directory results\hold | Sort-Object Name -Descending | 
 | `mock.py`、`evaluate.py`、`vision.py` | 合成走行、保存した MP4 の全数検証、WSM と出力画像の車両照合 |
 | `test_lab.py` | 短い動画、欠落したチャンク、途中の履歴リセット、位置ずれ・静止の回帰試験 |
 | `inspect_wsm.py`、`wsm-report.html.in` | 巻き戻しと末尾固定の対照解析、同期した比較映像、車両追跡、再現条件の HTML |
+| `residential.py`、`residential_tracks.py` | 記録済みの住宅街からWSMを描画し、入力番号・画素列・3D車両のカメラ座標を検証 |
+| `compare_drives.py`、`drive_report.py`、`continuous-report.html.in` | 4条件で車両と入力を照合し、広角・望遠の比較映像、CSV、HTMLを生成 |

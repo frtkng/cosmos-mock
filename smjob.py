@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import sys
+import tempfile
 import time
 import uuid
 from datetime import datetime, timezone
@@ -91,7 +92,8 @@ def start(session, config, rates, image):
     request = dict(backend="sagemaker", region=session.region_name, job=job, count=1,
                    image=image, image_tag=None if config.get("image_digest") else DLC_TAG,
                    bundle_sha256=checksum, hourly_usd_by_instance=rates,
-                   seconds=config["seconds"], max_minutes=config["max_minutes"], wsm_end=wsm_end)
+                   seconds=config["seconds"], max_minutes=config["max_minutes"], wsm_end=wsm_end,
+                   scene=config.get("scene","daytime"))
     s3.put_object(Bucket=bucket, Key=f"{run}/request.json", Body=json.dumps(request).encode())
     print(f"Submitting {job} in {session.region_name}", flush=True)
     sm.create_training_job(
@@ -104,7 +106,7 @@ def start(session, config, rates, image):
         OutputDataConfig={"S3OutputPath": f"s3://{bucket}/{run}/service-output"},
         StoppingCondition={"MaxRuntimeInSeconds": config["max_minutes"] * 60, "MaxPendingTimeInSeconds": 1800},
         Environment={"LAB_BUCKET": bucket, "LAB_RUN": job, "LAB_MODE": "cosmos", "LAB_SHA256": checksum,
-                     "LAB_SECONDS": str(config["seconds"]), "LAB_WSM_END": wsm_end,
+                     "LAB_SECONDS": str(config["seconds"]), "LAB_WSM_END": wsm_end, "LAB_SCENE":request["scene"],
                      "AWS_DEFAULT_REGION": session.region_name})
     return job
 
@@ -167,7 +169,33 @@ def wait(session, job, root):
         raise RuntimeError(status.get("error") or info.get("FailureReason") or f"Job ended in {state}")
     cloud.download_results(s3, bucket, job, status, folder)
     print(status["verdict"], (folder / "report.html").resolve(), flush=True)
-    return {"WITHIN_LIMITS": 0, "REVIEW": 2, "INVALID": 3, "INCONCLUSIVE": 3}[status["verdict"]]
+    return {"CAPTURED": 0, "WITHIN_LIMITS": 0, "REVIEW": 2, "INVALID": 3, "INCONCLUSIVE": 3}[status["verdict"]]
+
+
+def download_comparison(session, job, destination):
+    if not re.fullmatch("sim-auto-" + cloud.JOB_PATTERN, job):
+        raise ValueError("Expected the continuous training job name from the comparison report")
+    bucket = cloud.storage(session.client("cloudformation"))
+    s3 = session.client("s3")
+    key = f"runs/{job}/continuous-comparison.zip"
+    info = s3.head_object(Bucket=bucket, Key=key)
+    expected = info["Metadata"].get("sha256", "")
+    if not re.fullmatch(r"[0-9a-f]{64}", expected):
+        raise ValueError("The comparison ZIP is missing its SHA-256")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=destination.parent, delete=False) as temp:
+        partial = Path(temp.name)
+    try:
+        s3.download_file(bucket, key, str(partial))
+        with partial.open("rb") as handle:
+            actual = hashlib.file_digest(handle, "sha256").hexdigest()
+        if actual != expected or partial.stat().st_size != info["ContentLength"]:
+            raise ValueError("The downloaded comparison ZIP failed verification")
+        partial.replace(destination)
+    finally:
+        partial.unlink(missing_ok=True)
+    print(f"{destination.resolve()}  SHA-256 {actual}")
+    return 0
 
 
 def main():
@@ -179,20 +207,29 @@ def main():
     for command in ("quote", "run"):
         sub = commands.add_parser(command)
         sub.add_argument("--seconds", type=int, default=12)
-        sub.add_argument("--wsm-end", choices=("loop", "hold"), default="loop",
-                         help="After the sample ends, rewind it or hold its last WSM frame")
+        sub.add_argument("--scene", choices=("daytime","residential"), default="daytime")
+        sub.add_argument("--wsm-end", choices=("loop", "hold", "continuous"),
+                         help="Read the recorded path sequentially, repeat the first 10s, or hold their last frame")
         sub.add_argument("--image-digest", help="Pin the AWS pytorch-training container to a previous run's sha256")
         sub.add_argument("--max-hours", type=float)
         sub.add_argument("--instance", choices=TYPES, default=TYPES[0])
         sub.add_argument("--fallback-instance", action="append", choices=TYPES, default=[],
                          help="Additional type SageMaker may select for the same single-instance job (repeatable)")
     commands.add_parser("wait").add_argument("job")
+    download = commands.add_parser("download-comparison", help="Retrieve a previously published private comparison ZIP")
+    download.add_argument("job")
+    download.add_argument("--out", type=Path, default=Path("Cosmos-Sim-Auto-Continuous-12s.zip"))
     args = parser.parse_args()
     session = boto3.Session(profile_name=args.profile, region_name=args.region)
     if args.command == "wait":
         return wait(session, args.job, args.results)
+    if args.command == "download-comparison":
+        return download_comparison(session, args.job, args.out)
     config = cloud.plan("cosmos", args.seconds, args.max_hours)
-    config["wsm_end"] = args.wsm_end
+    config["wsm_end"] = args.wsm_end or ("continuous" if args.scene=="residential" else "loop")
+    config["scene"] = args.scene
+    if config["wsm_end"]=="continuous" and (args.scene!="residential" or args.seconds*30+1>2996):
+        parser.error("Continuous playback requires the residential scene and a duration within its 2996 frames")
     config["image_digest"] = args.image_digest
     instances = dict.fromkeys([args.instance, *args.fallback_instance])
     rates = {instance: hourly_rate(session, instance) for instance in instances}

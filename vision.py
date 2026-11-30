@@ -6,7 +6,7 @@ import av
 import cv2
 import numpy as np
 
-from assets import CAMERAS, detector_file, sample_files
+from assets import detector_file, sample_files
 from media import FPS
 
 SIZE = (832, 480)
@@ -77,7 +77,11 @@ class VehicleDetector:
     def boxes(self, image, camera):
         # A fixed central road crop preserves detail for the distant wide-angle car.
         # Its position is independent of the WSM box used later for matching.
-        x, y, w, h = (290, 252, 260, 184) if camera == 0 else (180, 210, 500, 260)
+        area = (290, 252, 260, 184) if camera == 0 else (180, 210, 500, 260)
+        return self.boxes_in(image, area)
+
+    def boxes_in(self, image, area):
+        x, y, w, h = area
         crop = image[y:y+h, x:x+w]
         scale = min(640 / w, 640 / h)
         rw, rh = round(w * scale), round(h * scale)

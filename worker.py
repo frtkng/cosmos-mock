@@ -68,7 +68,8 @@ def main():
                 "--package", "flashdreams", "--group", "cuda13", cwd=repo, env=env)
             status("generating")
             run(repo / ".venv/bin/python", ROOT / "gpu.py", "--seconds", seconds,
-                "--wsm-end", os.environ.get("LAB_WSM_END", "loop"), *common, cwd=repo, env=env)
+                "--wsm-end", os.environ.get("LAB_WSM_END", "loop"),
+                "--scene", os.environ.get("LAB_SCENE","daytime"), *common, cwd=repo, env=env)
             # Persist the original footage even if the independent evaluator later fails.
             for name in ("drive.mp4", "chunks.jsonl", "run.json"):
                 s3.upload_file(str(RESULT / name), BUCKET, PREFIX + name)

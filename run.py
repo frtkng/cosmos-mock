@@ -47,6 +47,12 @@ def main():
             parser.error("Choose a new or empty output directory for each generation")
         generate(args.out, args.seconds, args.fault)
     manifest = json.loads((args.out / "run.json").read_text(encoding="utf-8"))
+    from assets import RESIDENTIAL
+    if manifest.get("scene") == RESIDENTIAL:
+        from residential import audit_capture
+        result = audit_capture(args.out)
+        print(f"{result['verdict']}  {result['frames']} frames  {args.out / 'report.html'}")
+        return 0
     if manifest["mode"] == "cosmos":
         make_controls(args.cache, args.out)
     result = audit(args.out, args.cache)

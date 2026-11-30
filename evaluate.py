@@ -9,7 +9,7 @@ import cv2
 import numpy as np
 
 import mock
-from assets import CAMERAS, ENGINE_REV, MODEL, MODEL_REV, SAMPLE_REV
+from assets import CAMERAS, ENGINE_REV, MODEL, MODEL_REV, RESIDENTIAL, RESIDENTIAL_REV, SAMPLE_REV
 from media import FPS, write_json
 from vision import DriveReference, PERIOD, SIZE, match
 
@@ -25,11 +25,14 @@ def trace_ok(folder, manifest):
     last_control = 0
     target = manifest["seconds"] * FPS
     if manifest["mode"] == "cosmos":
-        if manifest.get("wsm_end", "loop") not in ("loop", "hold"):
+        residential = manifest.get("scene") == RESIDENTIAL
+        ending = manifest.get("wsm_end", "loop")
+        if ending not in (("loop","hold","continuous") if residential else ("loop","hold")):
             return False
         identity = dict(model=MODEL, model_revision=MODEL_REV, engine_revision=ENGINE_REV,
-                        sample_revision=SAMPLE_REV, cameras=list(CAMERAS), view_size=list(SIZE),
-                        period_frames=PERIOD, control_offset=1, initial_frames_discarded=1, seed=0)
+                        sample_revision=RESIDENTIAL_REV if residential else SAMPLE_REV,
+                        cameras=list(CAMERAS), view_size=list(SIZE), period_frames=None if ending=="continuous" else PERIOD,
+                        control_offset=1, initial_frames_discarded=1, seed=0)
         if any(manifest.get(k) != v for k, v in identity.items()):
             return False
     for line in (folder / "chunks.jsonl").read_text(encoding="utf-8").splitlines():

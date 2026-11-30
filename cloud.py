@@ -25,7 +25,7 @@ STORE_STACK = "SimAutoLabArtifacts"
 LABEL = [{"Key": "Application", "Value": "CosmosSimAutoLab"}]
 JOB_PATTERN = r"[0-9]{8}-[0-9]{6}-[a-f0-9]{8}"
 SOURCES = ("assets.py", "evaluate.py", "gpu.py", "media.py", "mock.py", "viewer.html.in", "report.py",
-           "run.py", "vision.py", "worker.py")
+           "run.py", "vision.py", "worker.py", "residential.py")
 
 
 def package():

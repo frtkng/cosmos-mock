@@ -1,0 +1,79 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>連続WSMで12秒の走行を生成する｜Cosmos 3 Sim-Auto</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#172c35;background:#f3f6f5;font:16px/1.7 system-ui,"Yu Gothic UI",Meiryo,sans-serif}
+main{max-width:1040px;background:white;margin:0 auto;padding:clamp(18px,4vw,52px)}h1{font-size:clamp(25px,4.2vw,42px);line-height:1.3;margin:0 0 14px}
+h2{font-size:clamp(20px,3vw,27px);line-height:1.4;margin:1.7em 0 .4em}h3{font-size:18px;margin:1.2em 0 .4em}
+p{margin:.45em 0 .85em}.summary{padding:13px 17px;border-left:4px solid #167368;background:#eff7f4}
+a{color:#075c71;text-underline-offset:.15em}.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}button,select{font:inherit;color:inherit;background:white;border:1px solid #a3b5b6;border-radius:4px;padding:3px 9px}
+button,summary{cursor:pointer}:focus-visible{outline:3px solid #178d85}table{border-collapse:collapse;width:100%;font-size:14px;margin:10px 0 16px}th,td{padding:6px 9px;border-bottom:1px solid #cbd7d8;text-align:left;vertical-align:top}
+th{background:#eaf1ef}td{font-variant-numeric:tabular-nums}.scroll,pre{overflow:auto}.scroll{max-width:100%}video,img{width:100%;height:auto;display:block}figure{margin:10px 0}figcaption,small{font-size:14px;color:#405760}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}pre{background:#1b2e38;color:#f4f8f8;padding:13px;font:13px/1.6 Consolas,monospace}
+code{overflow-wrap:anywhere}details{margin:14px 0}summary,dt{font-weight:650}dd{margin:0 0 .6em}.files{display:flex;gap:8px 16px;flex-wrap:wrap}
+@media(max-width:700px){.pair{grid-template-columns:1fr}th,td{padding:4px 6px}}@media print{main{padding:0}video,.row{display:none}pre{white-space:pre-wrap}}
+</style><main>
+<h1>連続WSMで12秒走らせると、車の増殖は残るか</h1>
+<p class="summary" id="lead"></p>
+<p>前回は昼間の道路の10秒サンプルを使いました。今回はNVIDIAの住宅街シーンから、実際に記録されたカメラ位置と車両軌跡を使って広角・望遠のWSMを13秒分描画しました。同じ住宅街で10秒時点の入力だけを巻き戻す対照を加え、前回の2本と合わせて4本を比較しています。</p>
+<h2>10秒の前後を映像で見る</h2>
+<div class="row"><label>視点 <select id="view"><option value="tele">望遠 30°</option><option value="wide">広角 120°</option></select></label>
+<button id="edge">9.967秒</button><button id="eleven">11秒</button><button id="back">−1コマ</button><button id="next">＋1コマ</button>
+<label>速度 <select id="speed"><option>1</option><option>0.5</option><option>0.25</option></select> 倍</label><output id="time"></output></div>
+<figure><video id="movie" src="comparison-tele.mp4" controls playsinline preload="metadata"></video><figcaption>左列がその時刻に与えたWSM、右列が生成映像。上から住宅街の連続・巻き戻し、前回の昼間道路の巻き戻し・末尾固定です。どの行も8～12秒の同じ道路領域を表示しています。</figcaption></figure>
+<p class="files"><a href="continuous/drive.mp4">今回の12秒の生成映像（全画角）</a><a href="continuous/controls.mp4">今回の13秒の入力WSM</a><a href="residential-loop/drive.mp4">同じ住宅街の巻き戻し対照</a><a href="previous-loop/drive.mp4">前回の巻き戻し映像</a></p>
+<h2>車両像とWSMの対応</h2>
+<p>全条件で同じ道路領域・同じ車両検出器を使いました。検出枠の中央60%の領域で、入力WSMの車・トラック色が占める面積が10%未満なら「入力との対応が弱い」と数えます。同じ車両候補でこの状態が0.20秒以上続けば1区間です。分母は時刻ごとの検出枠を延べで数えたもので、実際に走った車の台数ではありません。</p>
+<label>集計範囲 <select id="period"><option value="after">9.967秒から末尾まで</option><option value="before">8秒から9.967秒の直前まで</option><option value="all">12秒全体</option></select></label>
+<div class="scroll"><table><thead><tr><th>入力</th><th>視点</th><th>対応が弱い検出／全検出</th><th>比率</th><th>0.20秒以上継続</th><th>大きな移動残差／比較できた組</th></tr></thead><tbody id="measures"></tbody></table></div>
+<p id="paired"></p><p id="motion"></p><p id="before"></p>
+<p>住宅街の望遠で11秒をコマ送りすると、巻き戻し側は入力から大型トラックの立体枠が消えた後も、生成映像にトラックが残り、その手前に別の車両像が現れます。連続側では同じ大型車の立体枠が徐々に大きくなり、生成映像でもトラックが接近します。巻き戻しで過去の生成履歴と新たな車両配置が食い違うことが、境界で二重に見える現象の一因と考えられます。</p>
+<h3>連続入力でも残った例</h3>
+<div class="pair"><figure><img src="early-tele.jpg" alt="望遠2.1、2.5、2.9秒の入力WSMと生成車両像"><figcaption>望遠2.10～2.90秒。黄色い枠は生成側の同じ車両候補の位置を左右に表示。手前を横切る暗い車両像の位置に、対応する車両色がほとんどありません。</figcaption></figure>
+<figure><img src="early-wide.jpg" alt="広角8.2、8.3、8.4秒のWSMと生成車両の対応"><figcaption>広角8.20～8.40秒。中央左の遠い車両像と、入力にある立体枠の位置が合いません。実写の続きがないため、注釈漏れと生成・検出の誤差は切り分けられません。</figcaption></figure></div>
+<h3>大型車を同じ個体として追えたか</h3>
+<p>住宅街では入力の3D軌跡で同一物体を指定できるため、両視点から見える大型車（軌跡77）を境界前の9.4秒で指定しました。選定には入力だけを使用し、9.4秒から末尾にかけて両視点内に留まる車両のうち、投影枠の最小短辺が大きいものを選びました。近い車両の投影矩形が対象の面積の半分以上を覆う時刻は個体の判定から外しています。前回の道路の対象は先行する乗用車で、別の車両です。</p>
+<div class="scroll"><table><thead><tr><th>入力</th><th>視点</th><th>入力位置で検出／判定可能な時点</th><th>遮蔽で除外</th><th>追跡枠と入力位置の枠が分離</th></tr></thead><tbody id="focus"></tbody></table></div>
+<p id="limits"></p>
+<details><summary>11秒の入力と検出枠</summary><div class="pair"><figure><img src="wide-330.jpg" alt="11秒の広角"><figcaption>広角</figcaption></figure><figure><img src="tele-330.jpg" alt="11秒の望遠"><figcaption>望遠</figcaption></figure></div><p>左の黄色は対象物の投影枠、右の赤は入力との対応が弱い検出枠、緑はそれ以外の検出枠です。</p></details>
+<h2>入力の連続性と試験条件</h2>
+<dl><dt>走行データ</dt><dd id="source"></dd><dt>モデルへの入力履歴</dt><dd id="trace"></dd>
+<dt>前回とそろえた条件</dt><dd>NVIDIA Cosmos3-Nano-Sim-Auto、シード0、BF16、4段のノイズ除去、2視点を同時に生成。各832 × 480、30 fps、各視点の先頭のRGB画像1枚を条件にし、生成履歴を維持して360枚を23チャンクで出力しました。SageMaker us-east-2、ml.g7e.4xlarge 1台、RTX PRO 6000 Blackwell、同じコンテナダイジェストです。</dd>
+<dt>変わった条件</dt><dd>住宅街の冒頭画像はNVIDIAのFirstFrameGenが同じシーンに合わせて生成した画像です。前回の昼間道路では各視点の実写を使用しました。文章もシーンに対応する付属プロンプトに変わりました。住宅街の2本は、冒頭画像・プロンプト・元のWSMのRGB画素まで同一です。比較に使用した各ファイルの固定値はJSONに収録しています。</dd>
+<dt>測定の限界</dt><dd>道路中央の画像領域 (60,144)～(772,456) を10 Hzと境界付近の追加3時刻で測定。YOLOXの車・バス・トラックのスコア0.25以上、NMS 0.50。外周にかかる枠、幅12 pxまたは高さ10 px未満、自車ボンネットに相当する画面下端の大きな枠を除外しました。1つの枠を別時刻につなぐ際はIoU 0.30以上を要求しています。入力の注釈漏れ、遮蔽、車体の一部だけを拾う誤検出も測定値に影響します。1シーン・1シード・12秒の結果です。</dd></dl>
+<p><a href="https://huggingface.co/datasets/nvidia/omni-dreams-scenes/tree/f43878c19e2a897819ad18d7c7bbd10da7c348ce/scenes/synthetic-first-frames">NVIDIA公式の住宅街データ</a> ／ <a href="https://github.com/NVIDIA/flashdreams/blob/018a4ee9e792d45b1b6336ebdc4fc451090640df/integrations_v2/cosmos3_nano_sim_auto/impl/conditioning/ludus_controls.py">NVIDIA公式レンダラーの固定版</a> ／ <a href="https://github.com/frtkng/cosmos-mock">実験コード</a></p>
+<h2>別PCで再現する</h2>
+<p id="charge"></p>
+<p>配布ZIPを展開して <code>index.html</code> を開くと映像と測定値を確認できます。PowerShellで展開先に移動すれば、次のコマンドで保存済みの4本から再採点できます。GPUは不要です。初回はPythonの依存パッケージとNVIDIAの固定版素材、検出器を取得します。</p>
+<pre>.\code\lab.cmd compare-drives --continuous .\continuous --residential-loop .\residential-loop --previous-loop .\previous-loop --previous-hold .\previous-hold --out .\reproduced</pre>
+<details><summary>同じ条件の12秒をAWSから生成する</summary><p>認証済みプロファイルに合わせて <code>ai-lab</code> を変更してください。以下の2本は有料です。ジョブごとのGPUの実行期限を30分に指定しています。</p><pre id="commands"></pre></details>
+<p class="files"><a href="comparison.json">試験条件・全指標JSON</a><a href="metrics.csv">集計CSV</a><a href="detections.csv">検出枠と動きのCSV</a><a href="focus.csv">対象車両の追跡CSV</a><a href="continuous/control-indices.json">実際の入力番号</a></p>
+</main>
+<script type="application/json" id="data">__DATA__</script><script>
+'use strict';
+const d=JSON.parse(document.getElementById('data').textContent),m=d.metrics,r=d.runs,geo=d.scene_geometry;
+const names={'continuous':'住宅街・連続','residential-loop':'住宅街・巻き戻し','previous-loop':'前回・巻き戻し','previous-hold':'前回・末尾固定'},vname={wide:'広角',tele:'望遠'};
+const el=id=>document.getElementById(id),put=(id,t)=>el(id).textContent=t;
+const add=(id,cells)=>{const tr=el(id).insertRow();cells.forEach(x=>tr.insertCell().textContent=x)};
+const ca=m.continuous,cl=ca.wide.after,ct=ca.tele.after;
+const usd=x=>x.billable_seconds*x.usd_per_hour/3600, pairedCost=usd(r.continuous)+usd(r['residential-loop']);
+let charge='住宅街の2ジョブの課金対象はそれぞれ '+r.continuous.billable_seconds+' 秒と '+r['residential-loop'].billable_seconds+' 秒で、計算料の合計は '+pairedCost.toFixed(3)+' 米ドルです。';
+if(r.continuous.job==='sim-auto-20261130-230858-c680ddec' && r['residential-loop'].job==='sim-auto-20261130-231618-fc40769e'){const total=Object.values(r).reduce((s,x)=>s+usd(x),0)+(129+160)*4.9977/3600;charge+='前回の生成と初期設定時の失敗2回も含む試験累計は '+total.toFixed(3)+' 米ドル（1ドル160円換算で約'+Math.round(total*160)+'円）。';}
+put('charge',charge+'税、ストレージ、ログ、転送費は別計算です。');
+put('lead','連続WSMの9.967～12秒で、入力との対応が弱い車両像が0.20秒以上続いた区間は、広角 '+cl.sustained.length+' 件・望遠 '+ct.sustained.length+' 件でした。前回の巻き戻し映像の望遠は '+m['previous-loop'].tele.after.sustained.length+' 件。連続入力でも、12秒全体には入力の車両配置と合わない像が残りました。');
+function populate(){el('measures').replaceChildren();const range=el('period').value;for(const [c,n] of Object.entries(names))for(const [v,tag] of Object.entries(vname)){const x=m[c][v][range];add('measures',[n,tag,x.weak+' / '+x.candidates,x.weak_percent+'%',x.sustained.length+' 件',c.startsWith('previous')?'3D軌跡なし':x.large_residuals+' / '+x.movement_pairs])}}
+populate();el('period').onchange=populate;
+const rewind=m['residential-loop'],p=d.paired_pixels;
+put('paired','同じ住宅街の入力を10秒で巻き戻すと、境界以降に対応の弱い像が0.20秒以上続いたのは広角 '+rewind.wide.after.sustained.length+' 件・望遠 '+rewind.tele.after.sustained.length+' 件でした。2本の生成映像の道路領域の画素差（8ビットRGBの平均絶対差）は、冒頭9秒では広角 '+p.wide.mean_absolute_rgb_before_9s+'、望遠 '+p.tele.mean_absolute_rgb_before_9s+'。9.967秒以降はそれぞれ '+p.wide.mean_absolute_rgb_from_boundary+'、'+p.tele.mean_absolute_rgb_from_boundary+' でした。');
+for(const [c,n] of Object.entries(names))for(const [v,tag] of Object.entries(vname)){const x=m[c][v].after;add('focus',[n,tag,x.focus_visible?x.focus_hits+' / '+x.focus_visible:'同じ対象が入力にない',x.focus_occluded,x.focus_visible?x.focus_separate+' 件':'対象外'])}
+put('motion','住宅街の連続入力で、9.967秒以降に同じ3D車両と検出枠を続けて照合できた組は、広角 '+cl.movement_pairs+' 組、望遠 '+ct.movement_pairs+' 組です。検出枠の移動からWSM上の移動を引いた残差が、0.1秒換算で車幅の0.5倍を超えたのはそれぞれ '+cl.large_residuals+' 件と '+ct.large_residuals+' 件でした。画面上の移動を測っており、実車の加速度は推定していません。');
+put('before','12秒全体では、入力との対応が弱い像が0.20秒以上続いた区間は広角 '+ca.wide.all.sustained.length+' 件・望遠 '+ca.tele.all.sustained.length+' 件です。同じ期間の移動残差のしきい値超過は広角 '+ca.wide.all.large_residuals+' 件・望遠 '+ca.tele.all.large_residuals+' 件。枠の大きさや検出先が変わることでも生じるため、個体の複製や物理的な異常を単独で確定する値ではありません。');
+put('limits','住宅街・連続の対象車両の照合は広角 '+cl.focus_hits+'/'+cl.focus_visible+'、望遠 '+ct.focus_hits+'/'+ct.focus_visible+'。入力にある遠方の大型車の同一性は、広角では判定が困難でした。望遠も一時的に検出を失うため、同一個体の連続した追跡を保証する値ではありません。');
+put('source','NVIDIA OmniDreamsの住宅街クリップ '+r.continuous.run.source_clip_id+' の記録2996枚から、先頭390枚（13秒）を使用。記録された車両の軌跡と広角・望遠のレンズ校正から公式Ludusレンダラーで作成しました。13秒の広角カメラの移動距離は '+geo.path_m+' m。元WSMの299番から300番へは '+geo.continuous_boundary_m+' m進み、住宅街の巻き戻し対照の299番から0番へは '+geo.rewind_boundary_m+' m位置が変わります。');
+put('trace','入力0番を初期条件とし、出力0番から359番にWSM 1番から360番を対応させました。記録した巻き戻しは '+r.continuous.capture.source_indices_rewinds+' 回、同じ入力番号の再利用は '+r.continuous.capture.source_indices_holds+' 回。390枚のロスレスWSMを復号し、画素列のSHA-256が推論に渡した元データと一致しました。広角・望遠とも連続2画像が完全に一致した回数は0回です。');
+const repo='https://github.com/frtkng/cosmos-mock.git',rev=d.revision||'main',digest=r.continuous.image.split('@')[1],bs=String.fromCharCode(92);
+put('commands',['git clone '+repo,'Set-Location cosmos-mock','git checkout --detach '+rev,"$digest = '"+digest+"'",...['continuous','loop'].map(e=>'.'+bs+'lab.cmd sagemaker --profile ai-lab --region us-east-2 run --scene residential --wsm-end '+e+' --seconds 12 --instance ml.g7e.4xlarge --image-digest $digest --max-hours 0.5')].join(String.fromCharCode(10)));
+const vid=el('movie');function seek(t){vid.pause();vid.currentTime=Math.max(0,Math.min(119/30,t))}
+el('view').onchange=()=>{const t=vid.currentTime;vid.pause();vid.src='comparison-'+el('view').value+'.mp4';vid.addEventListener('loadedmetadata',()=>{seek(t);vid.playbackRate=Number(el('speed').value)},{once:true})};
+el('speed').onchange=()=>vid.playbackRate=Number(el('speed').value);el('edge').onclick=()=>seek(59/30);el('eleven').onclick=()=>seek(3);
+el('back').onclick=()=>seek((Math.round(vid.currentTime*30)-1)/30);el('next').onclick=()=>seek((Math.round(vid.currentTime*30)+1)/30);vid.ontimeupdate=()=>put('time','原映像 '+(8+Math.min(119/30,vid.currentTime)).toFixed(3)+' 秒');
+</script></html>
