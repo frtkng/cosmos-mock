@@ -23,7 +23,7 @@ import cloud
 ROLE_STACK = "SimAutoSageMakerRuntime"
 DLC_ACCOUNT = "763104351884"
 DLC_TAG = "2.9.0-gpu-py312-cu130-ubuntu22.04-sagemaker"
-TYPES = ("ml.g7e.4xlarge", "ml.g7e.2xlarge", "ml.g7e.8xlarge")
+TYPES = ("ml.g7e.4xlarge", "ml.g7e.2xlarge", "ml.g7e.8xlarge", "ml.g7e.12xlarge", "ml.g6e.4xlarge")
 
 
 def hourly_rate(session, instance):
@@ -88,6 +88,7 @@ def start(session, config, rates, image):
                    image=image, image_tag=DLC_TAG, bundle_sha256=checksum, hourly_usd_by_instance=rates,
                    seconds=config["seconds"], max_minutes=config["max_minutes"])
     s3.put_object(Bucket=bucket, Key=f"{run}/request.json", Body=json.dumps(request).encode())
+    print(f"Submitting {job} in {session.region_name}", flush=True)
     sm.create_training_job(
         TrainingJobName=job, RoleArn=role, Tags=cloud.LABEL,
         AlgorithmSpecification={"TrainingImage": image, "TrainingInputMode": "File",
@@ -99,8 +100,32 @@ def start(session, config, rates, image):
         StoppingCondition={"MaxRuntimeInSeconds": config["max_minutes"] * 60, "MaxPendingTimeInSeconds": 1800},
         Environment={"LAB_BUCKET": bucket, "LAB_RUN": job, "LAB_MODE": "cosmos", "LAB_SHA256": checksum,
                      "LAB_SECONDS": str(config["seconds"]), "AWS_DEFAULT_REGION": session.region_name})
-    print(f"Submitted {job} in {session.region_name}", flush=True)
     return job
+
+
+def save_service_log(session, job, folder):
+    logs = session.client("logs")
+    group = "/aws/sagemaker/TrainingJobs"
+    temp = folder / "training.log.part"
+    try:
+        streams = logs.get_paginator("describe_log_streams").paginate(logGroupName=group, logStreamNamePrefix=job + "/")
+        with temp.open("w", encoding="utf-8") as out:
+            for page in streams:
+                for stream in page["logStreams"]:
+                    params = dict(logGroupName=group, logStreamName=stream["logStreamName"], startFromHead=True)
+                    while True:
+                        chunk = logs.get_log_events(**params)
+                        for event in chunk["events"]:
+                            out.write(event["message"] + "\n")
+                        if params.get("nextToken") == chunk["nextForwardToken"]:
+                            break
+                        params["nextToken"] = chunk["nextForwardToken"]
+        if temp.stat().st_size:
+            temp.replace(folder / "training.log")
+    except (ClientError, BotoCoreError) as exc:
+        print(f"CloudWatch log unavailable: {exc}", file=sys.stderr)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def wait(session, job, root):
@@ -126,6 +151,7 @@ def wait(session, job, root):
     summary = {k: info[k] for k in fields if k in info}
     (folder / "sagemaker.json").write_text(json.dumps(summary, default=str, indent=2), encoding="utf-8")
     if state[0] != "Completed" or state[2] != "complete":
+        save_service_log(session, job, folder)
         for name in ("request.json", "worker.log", "drive.mp4", "run.json", "chunks.jsonl"):
             try:
                 s3.download_file(bucket, f"runs/{job}/{name}", str(folder / name))
@@ -162,7 +188,7 @@ def main():
     image = training_image(session)
     for instance, rate in rates.items():
         print(f"{args.region} {instance} USD {rate:.4f}/hour", flush=True)
-    print(f"One GPU for up to {config['max_minutes']} minute(s), up to "
+    print(f"One instance for up to {config['max_minutes']} minute(s), up to "
           f"USD {max(rates.values()) * config['max_minutes'] / 60:.2f} compute. Storage and transfer extra.", flush=True)
     if args.command == "quote":
         return 0

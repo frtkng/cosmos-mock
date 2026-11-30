@@ -60,6 +60,8 @@ EC2 とは別の SageMaker training job usage クォータを使用します。�
 
 容量待ちを減らすには、`quote` と `run` に同じ `--fallback-instance ml.g7e.2xlarge --fallback-instance ml.g7e.8xlarge` を加えます。SageMaker が候補から確保できた 1 台を選びます。見積もりには最も高い候補の単価を使います。[SageMaker のインスタンス優先リスト](https://docs.aws.amazon.com/sagemaker/latest/dg/train-instance-preferences.html)
 
+`ml.g7e.12xlarge` を明示的に候補に加えると 2 GPU 搭載機も対象になります。このワーカーは先頭の GPU 1 枚で推論します。`ml.g6e.4xlarge` は L40S の小容量構成を試すための選択肢で、NVIDIA が公表する 80 GB 以上の VRAM 要件を下回ります。`run.json` に実際の GPU 名・総メモリ・テンソル割り当てのピークを保存します。起動処理で失敗した場合は `training.log` に SageMaker のコンテナログを回収します。[NVIDIA の動作要件](https://github.com/NVIDIA/flashdreams/tree/018a4ee9e792d45b1b6336ebdc4fc451090640df/integrations_v2/cosmos3_nano_sim_auto)
+
 ### ジョブの時間と片付け
 
 - 実モデルは `g7e.2xlarge` 1 台（8 vCPU、RTX PRO 6000 Blackwell 96 GB）、CPU モックは `c7i.large` 1 台を使います。ジョブごとに新しい環境を作るため、ダウンロード・初期化時間も課金対象です。映像の 60 分と AWS での経過時間は別々に計測します。EBS、パブリック IPv4、S3、転送費は EC2 単価に加算されます。

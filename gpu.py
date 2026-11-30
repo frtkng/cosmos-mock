@@ -85,6 +85,7 @@ def generate(folder, cache, seconds):
     trace = Trace(folder, "cosmos", seconds, cameras=list(CAMERAS), view_size=list(SIZE), seed=0,
                   model=MODEL, model_revision=MODEL_REV, sample_revision=SAMPLE_REV, engine_revision=ENGINE_REV,
                   tokenizer_revision=TOKENIZER_REV, wan_revision=WAN_REV, gpu=torch.cuda.get_device_name(),
+                  gpu_memory_bytes=torch.cuda.get_device_properties(device).total_memory,
                   torch=str(torch.__version__), cuda=torch.version.cuda, period_frames=PERIOD,
                   control_offset=1, initial_frames_discarded=1, history_latents=DEFAULT_HISTORY_FRAMES,
                   captions=captions)
@@ -112,6 +113,7 @@ def generate(folder, cache, seconds):
                          control_until=provider.next_frame, passes=step.denoising_passes,
                          clean_pass=bool(step.clean_pass), memory_tokens=step.memory_tokens)
             decoded_to = step.end
+    trace.manifest["peak_gpu_tensor_bytes"] = torch.cuda.max_memory_allocated(device)
     trace.finish()
 
 
