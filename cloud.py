@@ -167,6 +167,15 @@ def clean(cf, job):
         print("Deleted job stack", flush=True)
 
 
+def download_results(s3, bucket, job, status, folder):
+    for name in [*status["files"], "request.json"]:
+        if not re.fullmatch(r"[a-zA-Z0-9_.-]+", name) or name in {".", ".."}:
+            raise ValueError("Unexpected artifact filename")
+        part = folder / (name + ".part")
+        s3.download_file(bucket, f"runs/{job}/{name}", str(part))
+        part.replace(folder / name)
+
+
 def wait(session, region, bucket, job, result_root):
     cf, s3, ec2 = [session.client(service, region_name=region) for service in ("cloudformation", "s3", "ec2")]
     info = owned_stack(cf, job)
@@ -180,12 +189,7 @@ def wait(session, region, bucket, job, result_root):
             print(f"{job}  {phase}", flush=True)
             previous = phase
         if phase == "complete":
-            for name in [*status["files"], "request.json"]:
-                if not re.fullmatch(r"[a-zA-Z0-9_.-]+", name) or name in {".", ".."}:
-                    raise ValueError("Unexpected artifact filename")
-                part = folder / (name + ".part")
-                s3.download_file(bucket, f"runs/{job}/{name}", str(part))
-                part.replace(folder / name)
+            download_results(s3, bucket, job, status, folder)
             clean(cf, job)
             print(f"{status['verdict']}  {(folder / 'report.html').resolve()}", flush=True)
             return {"WITHIN_LIMITS": 0, "REVIEW": 2, "INVALID": 3, "INCONCLUSIVE": 3}[status["verdict"]]

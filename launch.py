@@ -15,8 +15,9 @@ def main():
         print(r"Use .\lab.cmd mock --seconds 12 --out run1  or  .\lab.cmd aws plan cosmos")
         return 0
     root = Path(__file__).resolve().parent
-    is_aws = args[0] == "aws"
-    entry = root / ("cloud.py" if is_aws else "run.py")
+    cloud_entries = {"aws": "cloud.py", "sagemaker": "smjob.py"}
+    is_aws = args[0] in cloud_entries
+    entry = root / cloud_entries.get(args[0], "run.py")
     envdir = root / ".lab-env"
     runner = envdir / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not runner.exists():

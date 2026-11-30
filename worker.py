@@ -47,6 +47,7 @@ def main():
         py = envdir / "bin/python"
         run(py, "-m", "pip", "install", "--disable-pip-version-check", "uv==0.13.5", env=env)
         uv = envdir / "bin/uv"
+        python312 = sys.executable if sys.version_info[:2] == (3, 12) else "3.12"
         common = ["--out", RESULT, "--cache", CACHE]
         if mode == "cosmos":
             run("apt-get", "-o", "Acquire::Retries=3", "install", "-y", "-qq", "build-essential",
@@ -62,7 +63,7 @@ def main():
             run("git", "fetch", "--depth=1", "https://github.com/NVIDIA/flashdreams.git", ENGINE_REV, cwd=repo)
             run("git", "checkout", "--detach", "FETCH_HEAD", cwd=repo)
             # The upstream lockfile, CUDA wheels and native Python 3.12 travel together.
-            run(uv, "sync", "--frozen", "--inexact", "--python", "/usr/bin/python3.12",
+            run(uv, "sync", "--frozen", "--inexact", "--python", python312,
                 "--package", "flashdreams-cosmos3-nano-sim-auto", "--extra", "interactive-drive",
                 "--package", "flashdreams", "--group", "cuda13", cwd=repo, env=env)
             status("generating")
@@ -74,7 +75,7 @@ def main():
         else:
             action = "mock"
         status("evaluating" if mode == "cosmos" else "mock")
-        result = run(uv, "run", "--python", "/usr/bin/python3.12", ROOT / "run.py", action,
+        result = run(uv, "run", "--python", python312, ROOT / "run.py", action,
                      "--seconds", seconds, *common, env=env, check=False)
         report = RESULT / "report.json"
         if result.returncode not in (0, 2, 3) or not report.is_file():

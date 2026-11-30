@@ -47,6 +47,19 @@ Windows の PowerShell でこのリポジトリのルート、または ZIP か�
 
 コマンドは完了を待機し、`results/<実行ID>/report.html`、MP4、判定 JSON、時系列 CSV、生成ログを取得して、ジョブ用スタックを削除します。Linux では `.\lab.cmd aws` を `uv run --python 3.12 cloud.py` に置き換えます。CPU のみで同じ AWS 経路を試す場合は `run mock --seconds 24` を使えます。
 
+### SageMaker で 12 秒の映像を生成する
+
+SageMaker の単発トレーニングジョブでも、同じ推論コード・モデル・入力を実行できます。既定はバージニア北部の `ml.g7e.4xlarge` 1 台です。AWS が提供する CUDA 13 コンテナをイメージダイジェストで指定します。`quote` は時間単価を照会し、`run` がジョブを起動します。プロファイル名は各自の設定に合わせてください。
+
+```powershell
+.\lab.cmd sagemaker --profile cosmos-lab --region us-east-1 quote --seconds 12 --max-hours 2
+.\lab.cmd sagemaker --profile cosmos-lab --region us-east-1 run --seconds 12 --max-hours 2
+```
+
+EC2 とは別の SageMaker training job usage クォータを使用します。ジョブの実行時間と待機時間をそれぞれ制限し、完了時に SageMaker が GPU を解放します。`results/<ジョブ名>/sagemaker.json` に AWS が返した課金対象秒数を、`request.json` に照会時の時間単価を記録します。監視を再開するには同じプロファイル・リージョンで `run` 以下を `wait ジョブ名` に置き換えます。保管バケットは 14 日でオブジェクトを失効し、`SimAutoSageMakerRuntime` スタックの IAM ロールは同じリージョンの次回の試験で再利用できます。[SageMaker API の停止条件](https://docs.aws.amazon.com/sagemaker/latest/APIReference/API_StoppingCondition.html)
+
+容量待ちを減らすには、`quote` と `run` に同じ `--fallback-instance ml.g7e.2xlarge --fallback-instance ml.g7e.8xlarge` を加えます。SageMaker が候補から確保できた 1 台を選びます。見積もりには最も高い候補の単価を使います。[SageMaker のインスタンス優先リスト](https://docs.aws.amazon.com/sagemaker/latest/dg/train-instance-preferences.html)
+
 ### ジョブの時間と片付け
 
 - 実モデルは `g7e.2xlarge` 1 台（8 vCPU、RTX PRO 6000 Blackwell 96 GB）、CPU モックは `c7i.large` 1 台を使います。ジョブごとに新しい環境を作るため、ダウンロード・初期化時間も課金対象です。映像の 60 分と AWS での経過時間は別々に計測します。EBS、パブリック IPv4、S3、転送費は EC2 単価に加算されます。
@@ -82,6 +95,7 @@ Windows の PowerShell でこのリポジトリのルート、または ZIP か�
 |---|---|
 | `infra/artifacts.yaml`、`infra/job.yaml` | AWS CloudFormation。保管バケット、VPC、サブネット、受信ポートを閉じた EC2、IAM、自動終了スケジュール |
 | `cloud.py`、`worker.py` | 起動、待機、回収、終了。ワーカーは実行別の S3 プレフィックスに書き込み |
+| `smjob.py`、`infra/sagemaker-role.yaml`、`infra/sagemaker-entry.sh` | SageMaker の単発 GPU ジョブ、実行ロール、コンテナの起動処理 |
 | `gpu.py`、`assets.py` | モデル・入力・推論エンジンのリビジョンを固定。入力サンプルと検出器の SHA-256 を照合 |
 | `mock.py`、`evaluate.py`、`vision.py` | 合成走行、保存した MP4 の全数検証、WSM と出力画像の車両照合 |
 | `test_lab.py` | 短い動画、欠落したチャンク、途中の履歴リセット、位置ずれ・静止の回帰試験 |
