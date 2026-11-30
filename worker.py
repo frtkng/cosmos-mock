@@ -52,7 +52,7 @@ def main():
         if mode == "cosmos":
             run("apt-get", "-o", "Acquire::Retries=3", "install", "-y", "-qq", "build-essential",
                 "libgl1", "libegl1", "libvulkan1", "libglib2.0-0", "libgomp1", "pkg-config", "cmake",
-                "ninja-build", "ffmpeg")
+                "ninja-build", "yasm", "ffmpeg")
             run("nvidia-smi")
             cuda_dirs = [Path("/usr/local/cuda-13.0"), *sorted(Path("/usr/local").glob("cuda-13.*"))]
             toolkit = next(p for p in cuda_dirs if (p / "bin/nvcc").exists())

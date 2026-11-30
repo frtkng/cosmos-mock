@@ -6,6 +6,7 @@
 
 | 試験 | 結果 |
 |---|---|
+| AWS SageMaker・実モデル 12 秒（2026-11-30） | オハイオの `ml.g7e.4xlarge` で広角・望遠を同時生成。30 fps の 360 フレームを全数復号し、時刻の欠落は 0 件。広角の 10 ～ 12 秒に先行車の位置ずれを検出 |
 | CPU 合成走行・60 分 | 30 fps、108,000 フレームを全数復号。時刻の欠落は 0 件。2 視点で毎秒先行車を照合し、要確認区間は 0 件 |
 | 故障を入れた対照実験・24 秒 | 望遠の先行車だけを右に 42 ピクセル移動。12 秒から 16 秒に要確認区間を検出。配布用 ZIP の `examples/fault/report.html` で確認可能 |
 | NVIDIA 公開入力での検出器の校正 | 同期した実写と WSM を 10 時刻 × 2 視点で照合。20 観測すべてで基準の IoU 0.25 を上回った。[校正結果](examples/reference-calibration.json) |
@@ -49,12 +50,16 @@ Windows の PowerShell でこのリポジトリのルート、または ZIP か�
 
 ### SageMaker で 12 秒の映像を生成する
 
-SageMaker の単発トレーニングジョブでも、同じ推論コード・モデル・入力を実行できます。既定はバージニア北部の `ml.g7e.4xlarge` 1 台です。AWS が提供する CUDA 13 コンテナをイメージダイジェストで指定します。`quote` は時間単価を照会し、`run` がジョブを起動します。プロファイル名は各自の設定に合わせてください。
+SageMaker の単発トレーニングジョブで、同じモデルと入力を使って推論します。以下は 12 秒の実測に使った米国東部（オハイオ）の構成です。`--region` を省略した場合はバージニア北部になります。GPU は `ml.g7e.4xlarge` 1 台で、AWS が提供する CUDA 13 コンテナをイメージダイジェストで指定します。`quote` は時間単価を照会し、`run` がジョブを起動します。プロファイル名は各自の設定に合わせてください。
 
 ```powershell
-.\lab.cmd sagemaker --profile cosmos-lab --region us-east-1 quote --seconds 12 --max-hours 2
-.\lab.cmd sagemaker --profile cosmos-lab --region us-east-1 run --seconds 12 --max-hours 2
+.\lab.cmd sagemaker --profile cosmos-lab --region us-east-2 quote --seconds 12 --max-hours 1
+.\lab.cmd sagemaker --profile cosmos-lab --region us-east-2 run --seconds 12 --max-hours 1
 ```
+
+2026-11-30 の実測では、2 視点各 832 × 480 の映像を 23 チャンク連続で生成しました。映像生成とエンコードに 47.1 秒、起動処理を含む成功ジョブの課金対象時間は 290 秒でした。時間単価 4.9977 米ドルで成功ジョブの GPU 料金は約 0.40 米ドル、環境構築時の再試行 2 回を含む合計は約 0.80 米ドルです。いずれも税、ストレージ、転送費を除く概算です。
+
+自動判定は `REVIEW` でした。10 秒の走行入力が先頭に戻った後、広角で先行車の基準枠と検出枠の重なり（IoU）が 10 秒で 0.149、11 秒で 0.000 となり、しきい値の 0.25 を下回りました。同じ時刻の望遠は 0.601 と 0.572 でした。実モデルの 1 時間連続生成は未検証です。
 
 EC2 とは別の SageMaker training job usage クォータを使用します。ジョブの実行時間と待機時間をそれぞれ制限し、完了時に SageMaker が GPU を解放します。`results/<ジョブ名>/sagemaker.json` に AWS が返した課金対象秒数を、`request.json` に照会時の時間単価を記録します。監視を再開するには同じプロファイル・リージョンで `run` 以下を `wait ジョブ名` に置き換えます。保管バケットは 14 日でオブジェクトを失効し、`SimAutoSageMakerRuntime` スタックの IAM ロールは同じリージョンの次回の試験で再利用できます。[SageMaker API の停止条件](https://docs.aws.amazon.com/sagemaker/latest/APIReference/API_StoppingCondition.html)
 
@@ -62,7 +67,7 @@ EC2 とは別の SageMaker training job usage クォータを使用します。�
 
 `ml.g7e.12xlarge` を明示的に候補に加えると 2 GPU 搭載機も対象になります。このワーカーは先頭の GPU 1 枚で推論します。`ml.g6e.4xlarge` は L40S の小容量構成を試すための選択肢で、NVIDIA が公表する 80 GB 以上の VRAM 要件を下回ります。`run.json` に実際の GPU 名・総メモリ・テンソル割り当てのピークを保存します。起動処理で失敗した場合は `training.log` に SageMaker のコンテナログを回収します。[NVIDIA の動作要件](https://github.com/NVIDIA/flashdreams/tree/018a4ee9e792d45b1b6336ebdc4fc451090640df/integrations_v2/cosmos3_nano_sim_auto)
 
-### ジョブの時間と片付け
+### EC2 ジョブの時間と片付け
 
 - 実モデルは `g7e.2xlarge` 1 台（8 vCPU、RTX PRO 6000 Blackwell 96 GB）、CPU モックは `c7i.large` 1 台を使います。ジョブごとに新しい環境を作るため、ダウンロード・初期化時間も課金対象です。映像の 60 分と AWS での経過時間は別々に計測します。EBS、パブリック IPv4、S3、転送費は EC2 単価に加算されます。
 - GPU の実行期限は短い試験で 2 時間、60 秒超の試験で 8 時間、CPU は 1 時間です。`--max-hours` で変更できます。処理終了時に EC2 が自身を終了します。期限時には OS タイマーと AWS 側の EventBridge Scheduler からも終了を要求します。ストレージと転送も含む請求額は AWS で確認してください。
@@ -75,7 +80,7 @@ EC2 とは別の SageMaker training job usage クォータを使用します。�
 
 対象は 11 月に発表された `nvidia/Cosmos3-Nano-Sim-Auto` です。公開 `daytime_scene` の 2 台の前方カメラを使い、1 視点 832 × 480、30 fps、RGB、シード 0、4 段のサンプラーで生成します。[NVIDIA の発表](https://huggingface.co/blog/nvidia/cosmos-interactive-world-simulation) ／ [公式モデルカード](https://huggingface.co/nvidia/Cosmos3-Nano-Sim-Auto)
 
-広角・望遠それぞれの初期実写を 1 枚だけ与え、300 フレームの WSM と対応する各カメラの説明文を繰り返します。NVIDIA FlashDreams の `ChunkRollout` を 1 個生成し、各カメラの制御エンコーダー、rolling K/V cache、映像デコーダーの状態を同じプロセスで引き継ぎます。初期条件の 1 枚は出力から除き、続く 108,000 枚を共同生成して保存します。各チャンクの潜在フレーム範囲と直前の履歴を記録し、欠落やリセットがあれば収録を無効と判定します。入出力の全 1 時間分を GPU メモリに置く必要はありません。[FlashDreams の実装](https://github.com/NVIDIA/flashdreams/tree/018a4ee9e792d45b1b6336ebdc4fc451090640df/integrations_v2/cosmos3_nano_sim_auto)
+広角・望遠それぞれの初期実写を 1 枚だけ与え、300 フレームの WSM と対応する各カメラの説明文を繰り返します。NVIDIA FlashDreams の `ChunkRollout` を 1 個生成し、各カメラの制御エンコーダー、rolling K/V cache、映像デコーダーの状態を同じプロセスで引き継ぎます。初期条件の 1 枚は出力から除き、指定した秒数分を 2 視点同時に生成します。12 秒なら各 360 枚、1 時間なら各 108,000 枚です。各チャンクの潜在フレーム範囲と直前の履歴を記録し、欠落やリセットがあれば収録を無効と判定します。入出力の全 1 時間分を GPU メモリに置く必要はありません。[FlashDreams の実装](https://github.com/NVIDIA/flashdreams/tree/018a4ee9e792d45b1b6336ebdc4fc451090640df/integrations_v2/cosmos3_nano_sim_auto)
 
 | 観測対象 | 頻度 | 要確認の条件 |
 |---|---|---|
